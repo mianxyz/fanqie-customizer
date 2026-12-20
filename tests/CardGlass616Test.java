@@ -24,6 +24,18 @@ public final class CardGlass616Test {
   int reject=s.indexOf("if(placeholderPixels(pixels))");int end=s.indexOf("return;}",reject);
   String branch=s.substring(reject,end);check(branch.contains("card.rejection.reject(actual,generation,drawable,now)")&&branch.contains("source.recycle()")&&!branch.contains("card.source=")&&!branch.contains("sourceCache.put"),"placeholder retains existing source and cache");
   check(s.indexOf("card.rejection.clear();",end)<s.indexOf("sourceCache.put(key,new CachedSource(source,average,name))"),"acceptance clears only after placeholder check");
-  System.out.println("CardGlass616Test passed (identity/generation, 180ms boundary, arrival, per-card and source/cache protection)");
+  check(CardGlassHooks.needsDeferredHeal(true,false,false,0),"ready source with missing text/bg schedules heal");
+  check(CardGlassHooks.needsDeferredHeal(true,true,false,1),"ready source with white bg still visible schedules heal");
+  check(CardGlassHooks.needsDeferredHeal(true,false,true,0),"ready source with missing text blur schedules heal");
+  check(!CardGlassHooks.needsDeferredHeal(true,true,true,0),"already blurred card skips heal");
+  check(!CardGlassHooks.needsDeferredHeal(false,false,false,0),"missing source skips heal");
+  check(!CardGlassHooks.needsDeferredHeal(true,false,false,2),"heal capped at 2 attempts");
+  Object oldCard=new Object(),newCard=new Object();
+  check(CardGlassHooks.resolveBackgroundCard(oldCard,oldCard,newCard,true)==newCard,"recycled owner prefers live card over stale BackgroundElement");
+  check(CardGlassHooks.resolveBackgroundCard(oldCard,oldCard,newCard,false)==oldCard,"ambiguous owner keeps element binding");
+  check(CardGlassHooks.resolveBackgroundCard(null,oldCard,newCard,true)==newCard,"missing element uses recycled owner card");
+  check(CardGlassHooks.resolveBackgroundCard(oldCard,null,null,true)==oldCard,"element binding used when owner unknown");
+  check(CardGlassHooks.resolveBackgroundCard(null,oldCard,null,false)==oldCard,"node binding fallback preserved");
+  System.out.println("CardGlass616Test passed (identity/generation, 180ms boundary, arrival, per-card, source/cache protection, deferred heal and recycle rebind)");
  }
 }

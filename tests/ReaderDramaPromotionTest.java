@@ -20,7 +20,8 @@ public final class ReaderDramaPromotionTest {
         check(!ReaderDramaPromotionHooks.requestSignature("f","boolean","java.lang.String",source,"boolean"),"wrong method excluded");
         check(!ReaderDramaPromotionHooks.requestSignature("e","boolean","java.lang.String","java.lang.Object","boolean"),"wrong argument excluded");
         check(!ReaderDramaPromotionHooks.requestSignature("e","boolean","java.lang.String",source),"wrong arity excluded");
-        check(!ReaderDramaPromotionHooks.requestSignature("e","boolean",(String[])null),"unknown signature excluded");
+        check(!ReaderDramaPromotionHooks.requestSignature("e","boolean"),"empty signature excluded");
+        check(!ReaderDramaPromotionHooks.requestSignature("e","boolean",(String)null,source,"boolean"),"null parameter excluded");
         check(ReaderDramaPromotionHooks.blockPendant(true,true,true),"reader single-ad eligibility suppressed");
         check(!ReaderDramaPromotionHooks.blockPendant(true,false,true),"runtime off restores pendant");
         check(!ReaderDramaPromotionHooks.blockPendant(true,true,false),"outside reader active drama retained");

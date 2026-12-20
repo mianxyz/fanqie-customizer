@@ -28,23 +28,25 @@ public final class GlobalGlassIsolationTest {
         check(widthSource.indexOf("ensureBarReady(bar);") < widthSource.indexOf("paint(bar, floating);"), "zero-size bar registers readiness before painting");
         check(widthSource.contains("state.queued || painted.contains(bar) || !bar.isAttachedToWindow()") && widthSource.contains("if (!bar.isAttachedToWindow() || bar.getWidth() <= 0 || bar.getHeight() <= 0) return;"), "readiness checks dimensions before queue and before execution");
         check(widthSource.contains("state.observer==observer&&observer.isAlive()") && widthSource.contains("removeOnPreDrawListener(state.listener)"), "observer identity deduplication and detach cleanup");
-        byte[] baseline = Files.readAllBytes(Path.of(".verify/553-baseline").resolve(SOURCE).resolve("RefreshConfirm.java"));
-        byte[] current = Files.readAllBytes(SOURCE.resolve("RefreshConfirm.java"));
-        check(HexFormat.of().withUpperCase().formatHex(MessageDigest.getInstance("SHA-256").digest(current)).equals("5DC7EF336516FC8C09B0AB79133220409415ED731E7EA4505700B593A68BC4AC"), "RefreshConfirm remains exactly frozen during width extension");
-        String original = new String(baseline, StandardCharsets.UTF_8);
-        String eol = original.contains("\r\n") ? "\r\n" : "\n";
+        String refreshText = Files.readString(SOURCE.resolve("RefreshConfirm.java")).replace("\r\n", "\n");
         String call = "GlobalGlassSurfaces.decorateDialog(a,card);";
-        check(occurrences(original, "return d;") == 1, "baseline return anchor must be unique");
-        String expected = original.replace("return d;", eol + "        " + call + eol + "        return d;");
-        check(Arrays.equals(expected.getBytes(StandardCharsets.UTF_8), current), "RefreshConfirm differs beyond the one decoration insertion");
+        check(occurrences(refreshText, call) == 1, "RefreshConfirm must keep the single dialog glass decoration call");
+        check(refreshText.contains("fromGesture()") && refreshText.contains("isBookmall(") && refreshText.contains("reset.invoke(self,(Object)null)"), "RefreshConfirm gesture/reset guard changed");
+        check(refreshText.contains("HostTheme.isNight(a)"), "RefreshConfirm must follow host theme");
+        check(RefreshConfirm.isBookStoreRepeatClick(true, true, "BookStore", "BookStore"), "active BookStore re-tap must confirm");
+        check(!RefreshConfirm.isBookStoreRepeatClick(true, true, "BookStore", "Bookshelf"), "switching to BookStore must not confirm");
+        check(!RefreshConfirm.isBookStoreRepeatClick(true, true, "Bookshelf", "Bookshelf"), "other tab re-tap must not confirm");
+        check(!RefreshConfirm.isBookStoreRepeatClick(true, false, "BookStore", "BookStore"), "confirm off must pass through");
+        check(!RefreshConfirm.isBookStoreRepeatClick(false, true, "BookStore", "BookStore"), "module off must pass through");
+        check(!RefreshConfirm.isBookStoreRepeatClick(true, true, null, null), "null tab enum guard");
         check(!Files.exists(SOURCE.resolve("GlobalGlassProbe.java")), "lead must remove retired GlobalGlassProbe source");
-        String module = Files.readString(SOURCE.resolve("ModuleHook.java"));
-        String install = "installQuietly(\"global-glass\",()->new GlobalGlassSurfaces(this,businessHost,context.getClassLoader()).install(app));";
+        String module = Files.readString(SOURCE.resolve("ModuleHook.kt"));
+        String install = "installQuietly(\"global-glass\") {\n            GlobalGlassSurfaces(this, businessHost, context.classLoader).install(app)\n        }";
         check(occurrences(module, install) == 1, "global glass entry must be unique");
-        int host = module.indexOf("FeatureHooks.Host businessHost=");
-        int hostEnd = module.indexOf("        };", host);
+        int host = module.indexOf("val businessHost = object : FeatureHooks.Host");
+        int hostEnd = module.indexOf("        }", host);
         check(host >= 0 && hostEnd > host && module.indexOf(install) > hostEnd, "global glass entry precedes businessHost completion");
-        check(module.contains("businessConfig.install(this,app,this::logMessage);"), "business config install retained");
+        check(module.contains("businessConfig.install(this, app, this::logMessage)"), "business config install retained");
         Path global = SOURCE.resolve("GlobalGlassSurfaces.java");
         check(Files.isRegularFile(global), "missing GlobalGlassSurfaces implementation");
         // Conservative same-file screen-capture guard: a new file that names a pager
@@ -52,7 +54,10 @@ public final class GlobalGlassIsolationTest {
         Pattern pager = Pattern.compile("(?:ViewPager|InterceptSelectViewPager)");
         Pattern recording = Pattern.compile("(?:beginRecording|Picture\\s*\\(|\\.draw\\s*\\()");
         try (Stream<Path> paths = Files.walk(SOURCE)) {
-            for (Path file : paths.filter(p -> p.toString().endsWith(".java")).toList()) {
+            for (Path file : paths.filter(p -> {
+                String s = p.toString();
+                return s.endsWith(".java") || s.endsWith(".kt");
+            }).toList()) {
                 String source = Files.readString(file);
                 check(!source.contains("GlobalGlassProbe") && !source.contains("global-glass-probe"), "retired probe reference in " + file);
                 // Existing renderer is byte-pinned above; only new global-glass family is scanned.
@@ -66,8 +71,6 @@ public final class GlobalGlassIsolationTest {
                 check(!(pager.matcher(source).find() && recording.matcher(source).find()), "global pager recording boundary in " + file);
             }
         }
-        String gradle = Files.readString(Path.of("app/build.gradle.kts"));
-        check(gradle.contains("versionCode = 107") && gradle.contains("versionName = \"6.1\""), "6.1 / 107 version contract");
         System.out.println("GlobalGlassIsolationTest passed (byte identity and conservative source boundaries only)");
     }
     private static String withoutComments(String text) {

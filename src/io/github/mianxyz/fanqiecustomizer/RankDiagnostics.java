@@ -111,6 +111,7 @@ final class RankDiagnostics {
     private static Object call(Object target,String name){if(target==null)return null;try{Method method=target.getClass().getMethod(HostSymbols.publicMethodName(target.getClass(),name));method.setAccessible(true);return method.invoke(target);}catch(Throwable ignored){return null;}}
     private static String type(Object value){return value==null?"unknown":value.getClass().getName();}
     private static String number(Object value){return value instanceof Number?value.toString():"unknown";}
-    private static String id(View view){try{return HostSymbols.canonicalResource(view.getResources().getResourceEntryName(view.getId()));}catch(Throwable ignored){return "";}}
+    private static final Map<android.content.res.Resources,Map<Integer,String>> idCache=new WeakHashMap<>();
+    private static String id(View view){if(view==null)return "";int rid=view.getId();if(rid==View.NO_ID||rid==0)return "";android.content.res.Resources res=view.getResources();synchronized(idCache){Map<Integer,String> map=idCache.get(res);if(map!=null){String hit=map.get(rid);if(hit!=null)return hit;}String name;try{name=HostSymbols.canonicalResource(res.getResourceEntryName(rid));}catch(Throwable ignored){name="";}if(map==null){map=new HashMap<>();idCache.put(res,map);}if(map.size()<4096)map.put(rid,name);return name;}}
     private static String geometry(View v){ViewGroup.LayoutParams lp=v.getLayoutParams();return "w="+v.getWidth()+" mw="+v.getMeasuredWidth()+" lpw="+(lp==null?"?":lp.width)+" pad="+v.getPaddingLeft()+","+v.getPaddingRight()+" x="+v.getLeft()+","+v.getRight();}
 }

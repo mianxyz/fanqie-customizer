@@ -22,11 +22,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.unit.dp
-import io.github.mianxyz.fanqiecustomizer.ui.components.FloatingPillNavBar
-import io.github.mianxyz.fanqiecustomizer.ui.components.NavItem
-import io.github.mianxyz.fanqiecustomizer.ui.icons.AppIcons
+import io.github.mianxyz.fanqiecustomizer.ui.components.BottomNavigation
 import io.github.mianxyz.fanqiecustomizer.ui.theme.FanqieCustomizerTheme
-import io.github.mianxyz.fanqiecustomizer.ui.theme.GlassLevel
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -81,12 +78,10 @@ class NavigationInteractionProbe(private val runner: Instrumentation) {
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) as SettingsActivity
             runner.runOnMainSync {
                 activity.setContent {
-                    FanqieCustomizerTheme(darkTheme=true,glassLevel=GlassLevel.None) {
+                    FanqieCustomizerTheme(darkTheme=true) {
                         Box(Modifier.fillMaxSize().background(Color(0xff1b1b1b))) {
-                            FloatingPillNavBar(
-                                listOf(NavItem("仪表盘",AppIcons.Dashboard),NavItem("功能",AppIcons.Tune),
-                                    NavItem("主题",AppIcons.Palette),NavItem("关于",AppIcons.Info)),
-                                selected.intValue,{ motion.value=true; selected.intValue=it },GlassLevel.None,null,
+                            BottomNavigation(
+                                selected.intValue,{ selected.intValue=it },
                                 Modifier.align(Alignment.BottomCenter).padding(horizontal=18.dp,vertical=48.dp)
                                     .onGloballyPositioned { c ->
                                         val b=c.boundsInWindow()

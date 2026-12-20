@@ -22,6 +22,9 @@ final class BookmallBusinessViews {
         public void setAlpha(int a){}public void setColorFilter(android.graphics.ColorFilter f){}public int getOpacity(){return android.graphics.PixelFormat.TRANSLUCENT;}
     }
     private final Map<View,Integer> originalTopMargins=new WeakHashMap<>(),originalParentTopPadding=new WeakHashMap<>(),minimums=new WeakHashMap<>();
+    private final Map<View,Boolean> originalParentClip=new WeakHashMap<>(),originalScrollerClip=new WeakHashMap<>();
+    private final Map<View,Integer> originalScrollerTopPadding=new WeakHashMap<>();
+    private final Map<Window,Integer> originalStatusColors=new WeakHashMap<>();
     private final Set<View> watched=Collections.newSetFromMap(new WeakHashMap<View,Boolean>());
     BookmallBusinessViews(FeatureHooks.Host host){this.host=host;}
     void install(Application app){if(!HostSymbols.requireCapability("BookmallBusinessViews",new String[]{"com.dragon.read.component.biz.impl.bookmall.widge.BookstoreHeaderBgView","com.dragon.read.component.biz.impl.bookmall.widge.DetectTouchEventFrameLayout","com.dragon.read.pages.main.MainFragmentActivity","com.dragon.read.widget.refresh.SuperSwipeRefreshLayout","com.google.android.material.appbar.AppBarLayout"},new String[]{},new String[]{},new String[]{"ik","gat","h6","alr","c7q"}))return;app.registerActivityLifecycleCallbacks(new Application.ActivityLifecycleCallbacks(){
@@ -47,8 +50,10 @@ final class BookmallBusinessViews {
         int statusId=root.getResources().getIdentifier("status_bar_height","dimen","android");int status=statusId==0?0:root.getResources().getDimensionPixelSize(statusId);
         int[] rootPos=new int[2],topPos=new int[2];root.getLocationOnScreen(rootPos);top.getLocationOnScreen(topPos);
         int headerBottom=Math.max(status,topPos[1]-rootPos[1]+Math.max(0,base-removed));
-        adjustContentTop(root,removed,headerBottom,!hideSearch&&hideChannels,0);
-        foldHeaderDecoration(root,removed>0,hideSearch&&hideChannels,headerBottom,0);
+        boolean allHidden=hideSearch&&hideChannels;
+        adjustContentTop(root,removed,headerBottom,!hideSearch&&hideChannels,allHidden,status,0);
+        syncStatusBarScrim(root,allHidden);
+        foldHeaderDecoration(root,removed>0,allHidden,headerBottom,0);
         clearWhiteDecoration(top,removed>0);
         String state="search="+hideSearch+" visibleChannels="+count+" collapsed="+hideChannels;
         if(!state.equals(last)){last=state;host.log("Bookmall header rows: "+state);}
@@ -75,7 +80,7 @@ final class BookmallBusinessViews {
         }
         if(v instanceof ViewGroup){ViewGroup g=(ViewGroup)v;for(int i=0;i<g.getChildCount();i++)foldHeaderDecoration(g.getChildAt(i),folded,allHidden,bottom,depth+1);}
     }
-    private void adjustContentTop(View v,int removed,int headerBottom,boolean breathing,int depth){
+    private void adjustContentTop(View v,int removed,int headerBottom,boolean breathing,boolean allHidden,int status,int depth){
         if(depth>30)return;
         String cls=v.getClass().getName();
         if(cls.equals(HostSymbols.name("com.dragon.read.widget.refresh.SuperSwipeRefreshLayout"))){
@@ -83,6 +88,7 @@ final class BookmallBusinessViews {
             View parent=(View)v.getParent();
             if(!parent.getClass().getName().equals(HostSymbols.name("com.dragon.read.component.biz.impl.bookmall.widge.DetectTouchEventFrameLayout")))return;
             originalParentTopPadding.putIfAbsent(parent,parent.getPaddingTop());
+            if(parent instanceof ViewGroup)originalParentClip.putIfAbsent(parent,((ViewGroup)parent).getClipToPadding());
             ViewGroup.LayoutParams lp=v.getLayoutParams();
             if(lp instanceof ViewGroup.MarginLayoutParams){
                 ViewGroup.MarginLayoutParams mp=(ViewGroup.MarginLayoutParams)lp;
@@ -90,9 +96,12 @@ final class BookmallBusinessViews {
                 int original=originalTopMargins.get(v);
                 if(mp.topMargin!=original){mp.topMargin=original;v.setLayoutParams(mp);}
             }
+            int[] parentPos=new int[2],rootPos=new int[2];parent.getLocationOnScreen(parentPos);parent.getRootView().getLocationOnScreen(rootPos);
             int desired=originalParentTopPadding.get(parent);
-            if(removed>0){
-                int[] parentPos=new int[2],rootPos=new int[2];parent.getLocationOnScreen(parentPos);parent.getRootView().getLocationOnScreen(rootPos);
+            if(allHidden){
+                // Keep content scrolling seamlessly behind the status bar instead of hard-clipping at y=status.
+                desired=0;
+            }else if(removed>0){
                 desired=Math.max(0,headerBottom-(parentPos[1]-rootPos[1]));
                 if(breathing)desired+=Math.round(10f*v.getResources().getDisplayMetrics().density);
             }
@@ -101,10 +110,77 @@ final class BookmallBusinessViews {
                 parent.setPadding(parent.getPaddingLeft(),desired,parent.getPaddingRight(),parent.getPaddingBottom());
                 host.log("Bookmall ar paddingTop: before="+before+" after="+desired);
             }
+            if(parent instanceof ViewGroup){
+                boolean clip=allHidden?false:Boolean.TRUE.equals(originalParentClip.get(parent));
+                if(((ViewGroup)parent).getClipToPadding()!=clip)((ViewGroup)parent).setClipToPadding(clip);
+            }
+            View scroller=findVerticalScroller(v,0);
+            if(scroller instanceof ViewGroup){
+                originalScrollerTopPadding.putIfAbsent(scroller,scroller.getPaddingTop());
+                originalScrollerClip.putIfAbsent(scroller,((ViewGroup)scroller).getClipToPadding());
+                int inset=allHidden?Math.max(0,status-(parentPos[1]-rootPos[1])):0;
+                int sDesired=originalScrollerTopPadding.get(scroller)+inset;
+                int oldPad=scroller.getPaddingTop();
+                if(oldPad!=sDesired){
+                    scroller.setPadding(scroller.getPaddingLeft(),sDesired,scroller.getPaddingRight(),scroller.getPaddingBottom());
+                    if(allHidden&&sDesired>oldPad){
+                        final View rv=scroller;final int from=oldPad,to=sDesired;
+                        rv.post(()->{
+                            if(rv instanceof ViewGroup&&((ViewGroup)rv).getChildCount()>0){
+                                View first=((ViewGroup)rv).getChildAt(0);
+                                int top=first.getTop();
+                                if(top>=from-2&&top<to)rv.scrollBy(0,-(to-top));
+                            }
+                        });
+                    }
+                }
+                boolean sClip=allHidden?false:Boolean.TRUE.equals(originalScrollerClip.get(scroller));
+                if(((ViewGroup)scroller).getClipToPadding()!=sClip)((ViewGroup)scroller).setClipToPadding(sClip);
+            }
             return;
         }
         if(cls.contains("RecyclerView")||cls.contains("NestedChildLayout"))return;
-        if(v instanceof ViewGroup){ViewGroup g=(ViewGroup)v;for(int i=0;i<g.getChildCount();i++)adjustContentTop(g.getChildAt(i),removed,headerBottom,breathing,depth+1);}
+        if(v instanceof ViewGroup){ViewGroup g=(ViewGroup)v;for(int i=0;i<g.getChildCount();i++)adjustContentTop(g.getChildAt(i),removed,headerBottom,breathing,allHidden,status,depth+1);}
+    }
+    private View findVerticalScroller(View v,int depth){
+        if(v==null||depth>4)return null;
+        if(isRecyclerView(v.getClass()))return v;
+        if(v instanceof ViewGroup){
+            ViewGroup g=(ViewGroup)v;
+            for(int i=0;i<g.getChildCount();i++){
+                View hit=findVerticalScroller(g.getChildAt(i),depth+1);
+                if(hit!=null)return hit;
+            }
+        }
+        return null;
+    }
+    private static boolean isRecyclerView(Class<?> cls){
+        for(Class<?> c=cls;c!=null;c=c.getSuperclass()){
+            if("androidx.recyclerview.widget.RecyclerView".equals(c.getName()))return true;
+        }
+        return false;
+    }
+    @SuppressWarnings("deprecation")
+    private void syncStatusBarScrim(View root,boolean allHidden){
+        if(android.os.Build.VERSION.SDK_INT>=35)return;
+        android.content.Context ctx=root.getContext();
+        Activity activity=null;
+        for(int i=0;i<8&&ctx!=null;i++){
+            if(ctx instanceof Activity){activity=(Activity)ctx;break;}
+            if(!(ctx instanceof android.content.ContextWrapper))break;
+            android.content.Context next=((android.content.ContextWrapper)ctx).getBaseContext();
+            if(next==ctx)break;
+            ctx=next;
+        }
+        if(activity==null)return;
+        Window window=activity.getWindow();if(window==null)return;
+        if(allHidden){
+            originalStatusColors.putIfAbsent(window,window.getStatusBarColor());
+            if(window.getStatusBarColor()!=android.graphics.Color.TRANSPARENT)window.setStatusBarColor(android.graphics.Color.TRANSPARENT);
+        }else{
+            Integer saved=originalStatusColors.remove(window);
+            if(saved!=null&&window.getStatusBarColor()!=saved)window.setStatusBarColor(saved);
+        }
     }
     private int countTitles(View v){if(v.getVisibility()!=View.VISIBLE)return 0;if(v instanceof TextView){String t=((TextView)v).getText().toString().trim();return Arrays.asList(Rules.CHANNEL_LABELS).contains(t)?1:0;}int n=0;if(v instanceof ViewGroup){ViewGroup g=(ViewGroup)v;for(int i=0;i<g.getChildCount();i++)n+=countTitles(g.getChildAt(i));}return n;}
     private int rememberHeight(View v){Integer h=heights.get(v);if(h==null){h=v.getHeight();if(h>0)heights.put(v,h);}return h;}

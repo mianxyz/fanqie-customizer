@@ -156,7 +156,7 @@ final class DramaSearchVisibility {
     }
 
     private static String id(View view) {
-        if(view.getId()==View.NO_ID)return "";
+        if(view.getId()==View.NO_ID||view.getId()==0)return "";
         try{return HostSymbols.canonicalResource(view.getResources().getResourceEntryName(view.getId()));}catch(Throwable ignored){return "";}
     }
 }

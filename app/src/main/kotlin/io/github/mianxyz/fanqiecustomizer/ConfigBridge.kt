@@ -6,9 +6,6 @@ import androidx.compose.runtime.Stable
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.snapshots.Snapshot
 import io.github.mianxyz.fanqiecustomizer.ui.settings.Catalog
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
 
 /**
  * Compose 界面与既有 Java 配置层之间的唯一桥梁。
@@ -33,40 +30,18 @@ class ConfigBridge(context: Context) {
         context.applicationContext.getSharedPreferences(Rules.PREFS, Context.MODE_PRIVATE)
 
     /** 每个读取开关的组合直接订阅对应值，保存成功后才发布变更。 */
-    private val state = mutableStateMapOf<String, Boolean>().apply {
-        putAll(defaultState())
-        for ((key, value) in prefs.all) {
-            if (PrivacyRules.settingKey(key) && value is Boolean) put(key, value)
-        }
+    private val state = mutableStateMapOf<String, Boolean>()
+    private val ints = mutableStateMapOf<String, Int>()
+
+    init {
+        val saved = SettingsSnapshot(prefs.all)
+        state.putAll(defaultState())
+        state.putAll(saved.flags)
+        ints.putAll(saved.ints)
     }
 
     private fun defaultState(): Map<String, Boolean> =
         (Catalog.allToggleKeys + STARTUP_KEYS).associateWith(Catalog::defaultOn)
-
-    private val _glass = MutableStateFlow(
-        io.github.mianxyz.fanqiecustomizer.ui.theme.GlassLevel.from(
-            readIntOrDefault(
-                io.github.mianxyz.fanqiecustomizer.ui.theme.GlassLevel.KEY_GLASS,
-                0,
-            )
-        )
-    )
-    val glass: StateFlow<io.github.mianxyz.fanqiecustomizer.ui.theme.GlassLevel> = _glass.asStateFlow()
-
-    private fun readIntOrDefault(key: String, fallback: Int): Int =
-        try {
-            prefs.getInt(key, fallback)
-        } catch (_: ClassCastException) {
-            // 老版本可能把同名键存成了 String/Boolean——回退到默认值而不是崩溃。
-            fallback
-        }
-
-    /** 整型参数（滑块）的响应式快照。key 必须在 Rules.INT_KEYS 内。 */
-    private val ints = mutableStateMapOf<String, Int>().apply {
-        for ((key, value) in prefs.all) {
-            if (value is Int && PrivacyRules.isIntKey(key)) put(key, value)
-        }
-    }
 
     /** 读整型参数；没存过就用 Rules 里的缺省值。 */
     fun getInt(key: String): Int = ints[key] ?: Rules.intDefault(key)
@@ -78,15 +53,26 @@ class ConfigBridge(context: Context) {
      * 用 apply() 可能把旧值推上去。
      * 越界值按 Rules 的区间钳制，避免滑块溢出写进宿主。
      */
-    fun setInt(key: String, value: Int): Boolean {
-        if (!PrivacyRules.isIntKey(key)) return false
-        val clamped = Rules.clampInt(key, value)
-        val editor = prefs.edit().putInt(key, clamped)
-        val migrateDocked = key == "glass_bar_style" && get("glass_bottom_bar_docked")
+    fun setInt(key: String, value: Int): Boolean = setInts(mapOf(key to value))
+
+    /** 试调只提交发生变化的参数。旧版贴底开关在切换样式时一起迁移。 */
+    fun setInts(values: Map<String, Int>): Boolean {
+        val changes = mutableMapOf<String, Int>()
+        val legacyDocked = get("glass_bottom_bar_docked")
+        for ((key, value) in values) {
+            if (!PrivacyRules.isIntKey(key)) return false
+            val clamped = Rules.clampInt(key, value)
+            val current = if (key == "glass_bar_style" && legacyDocked) 1 else getInt(key)
+            if (clamped != current) changes[key] = clamped
+        }
+        if (changes.isEmpty()) return true
+        val editor = prefs.edit()
+        for ((key, value) in changes) editor.putInt(key, value)
+        val migrateDocked = "glass_bar_style" in changes && legacyDocked
         if (migrateDocked) editor.putBoolean("glass_bottom_bar_floating", true).putBoolean("glass_bottom_bar_docked", false)
         val ok = editor.commit()
         if (ok) Snapshot.withMutableSnapshot {
-            ints[key] = clamped
+            ints.putAll(changes)
             if (migrateDocked) { state["glass_bottom_bar_floating"] = true; state["glass_bottom_bar_docked"] = false }
         }
         if (ok) settingsApp?.sync()
@@ -99,17 +85,26 @@ class ConfigBridge(context: Context) {
     /** 写入布尔项。返回是否成功落盘。 */
     fun set(key: String, value: Boolean): Boolean {
         // 桌面图标占位项由 LauncherIconBridge 管理，不写入模块偏好。
-        if (!PrivacyRules.settingKey(key)) return false
-        val ok = prefs.edit().putBoolean(key, value).commit()
-        if (ok) Snapshot.withMutableSnapshot { state[key] = value }
+        if (!PrivacyRules.settingKey(key) || PrivacyRules.isIntKey(key)) return false
+        val others = if (value) Catalog.mutexOf(key).filter(::get) else emptyList()
+        val migrateDocked = key == "glass_bottom_bar_floating" && get("glass_bottom_bar_docked")
+        val editor = prefs.edit().putBoolean(key, value)
+        for (other in others) editor.putBoolean(other, false)
+        if (migrateDocked) {
+            // Migrate legacy docked-only switch seamlessly into the single master switch + style=1.
+            editor.putBoolean("glass_bottom_bar_docked", false)
+            if (value) editor.putInt("glass_bar_style", 1)
+        }
+        val ok = editor.commit()
+        if (ok) Snapshot.withMutableSnapshot {
+            state[key] = value
+            for (other in others) state[other] = false
+            if (migrateDocked) {
+                state["glass_bottom_bar_docked"] = false
+                if (value) ints["glass_bar_style"] = 1
+            }
+        }
         return ok
-    }
-
-    fun setGlass(level: io.github.mianxyz.fanqiecustomizer.ui.theme.GlassLevel) {
-        val ok = prefs.edit()
-            .putInt(io.github.mianxyz.fanqiecustomizer.ui.theme.GlassLevel.KEY_GLASS, level.stored)
-            .commit()
-        if (ok) _glass.value = level
     }
 
     /**
@@ -139,23 +134,25 @@ class ConfigBridge(context: Context) {
     }
 
     /**
-     * 关闭全部定制：清空偏好，显式关闭两个原本默认开启的键。
+     * 关闭全部定制：清空偏好，显式关闭独立入口。
      * 行为与原 SettingsActivity 的「关闭全部定制」完全一致。
      */
     fun resetAll(): Boolean {
         val ok = prefs.edit()
             .clear()
             .putBoolean("in_app_entry", false)
+            .putBoolean("book_download", false)
             .putBoolean("hide_reader_live_popup", false)
             .commit()
         if (ok) {
             Snapshot.withMutableSnapshot {
                 state.clear()
+                ints.clear()
                 state.putAll(defaultState())
                 state["in_app_entry"] = false
+                state["book_download"] = false
                 state["hide_reader_live_popup"] = false
             }
-            _glass.value = io.github.mianxyz.fanqiecustomizer.ui.theme.GlassLevel.None
         }
         return ok
     }
@@ -165,6 +162,61 @@ class ConfigBridge(context: Context) {
         prefs.all.entries
             .filter { PrivacyRules.settingKey(it.key) && it.value is Boolean }
             .associate { it.key to (it.value as Boolean) }
+
+    /** 导出当前配置为 JSON 备份文本（自动迁移旧贴底开关，不含未登记键）。 */
+    fun exportBackupJson(): String {
+        val snap = SettingsSnapshot(prefs.all)
+        return SettingsBackup.encode(snap.flags, snap.ints)
+    }
+
+    /** 将独立分类下的开关全部开启或全部关闭，一次 commit 并同步。 */
+    fun setCategoryAll(keys: List<String>, enabled: Boolean): Boolean {
+        val valid = keys.filter { PrivacyRules.settingKey(it) && !PrivacyRules.isIntKey(it) }
+        if (valid.isEmpty()) return true
+        val editor = prefs.edit()
+        for (k in valid) editor.putBoolean(k, enabled)
+        val ok = editor.commit()
+        if (ok) Snapshot.withMutableSnapshot {
+            for (k in valid) state[k] = enabled
+        }
+        if (ok) settingsApp?.sync()
+        return ok
+    }
+
+    /** 全部可见项（94 开关 + 8 参数）中与默认值不同的键。 */
+    fun changedToggles(): List<String> =
+        (Catalog.customizationKeys + listOf("enabled", "debug", "trace_ab") + STARTUP_KEYS)
+            .distinct()
+            .filter { get(it) != Catalog.defaultOn(it) }
+
+    fun changedInts(): List<String> =
+        Catalog.featureIntKeys.filter { getInt(it) != Rules.intDefault(it) }
+
+    fun changedTotal(): Int = changedToggles().size + changedInts().size
+
+    /** 预览导入备份将带来的实际变动项数。 */
+    fun diffBackup(result: SettingsBackup.Result): SettingsBackup.Diff {
+        val snap = SettingsSnapshot(prefs.all)
+        return SettingsBackup.diff(snap.flags, snap.ints, result)
+    }
+
+    /** 已写入模块偏好的键总数（用于健康自检，不含默认值推导）。 */
+    fun storedKeyCount(): Int = prefs.all.size
+
+    /** 原子导入经过白名单校验和区间钳制的配置备份并立即同步。 */
+    fun importBackup(result: SettingsBackup.Result): Boolean {
+        val editor = prefs.edit().putBoolean("glass_bottom_bar_docked", false)
+        for ((k, v) in result.flags) editor.putBoolean(k, v)
+        for ((k, v) in result.ints) editor.putInt(k, v)
+        val ok = editor.commit()
+        if (ok) Snapshot.withMutableSnapshot {
+            state["glass_bottom_bar_docked"] = false
+            for ((k, v) in result.flags) state[k] = v
+            for ((k, v) in result.ints) ints[k] = v
+        }
+        if (ok) settingsApp?.sync()
+        return ok
+    }
 
     companion object {
         val STARTUP_KEYS = listOf(

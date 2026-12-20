@@ -12,6 +12,14 @@ public final class TabletRulesTest {
             check(key.equals(TabletRules.key(true,null,rpc[i])),"RPC enum mapped");
             check(key.equals(TabletRules.key(true,null,nativeKinds[i])),"native card mapped");
             check(TabletRules.key(false,TabletRules.LABELS[i],rpc[i])==null,"phone layout retained");
+            String phone=i==8 ? "mine_urge_update" : "phone_"+key.substring(4);
+            for (String kind : new String[]{rpc[i],nativeKinds[i]}) {
+                check(phone.equals(Rules.menuKey(false,null,kind)), "phone type "+kind);
+                check(key.equals(Rules.menuKey(true,null,kind)), "tablet type "+kind);
+            }
+            check(phone.equals(Rules.menuKey(false,TabletRules.LABELS[i],null)), "phone title");
+            check(key.equals(Rules.menuKey(true,TabletRules.LABELS[i],null)), "tablet title");
+            check(!Rules.defaultOn(phone) && PrivacyRules.settingKey(phone), "phone opt-in");
             check(!Rules.defaultOn(key)&&PrivacyRules.settingKey(key),"optional setting is synchronized");
         }
         check(TabletRules.KEYS.length==9&&TabletRules.LABELS.length==9,"nine tablet entries");

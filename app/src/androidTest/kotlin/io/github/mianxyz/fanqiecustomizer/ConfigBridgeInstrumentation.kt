@@ -8,41 +8,34 @@ import android.os.Bundle
 import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.runtime.snapshots.SnapshotStateObserver
 import io.github.mianxyz.fanqiecustomizer.ui.settings.Catalog
-import io.github.mianxyz.fanqiecustomizer.ui.theme.GlassLevel
 
 /** Standalone device regression checks; no AndroidX test runner or JUnit required. */
 class ConfigBridgeInstrumentation : Instrumentation() {
+    private var settingsUiProbe = false
     private var navigationProbe = false
     private var referenceProbe = false
-    private var glassProbe = false
     private var perfettoProbe = false
     private var dragProbe = false
     private var navInteractionProbe = false
-    private var glassSwitchProbe = false
     override fun onCreate(arguments: Bundle?) {
         super.onCreate(arguments)
+        settingsUiProbe = arguments?.getString("settingsUiProbe") == "true"
         navigationProbe = arguments?.getString("navigationProbe") == "true"
         referenceProbe = arguments?.getString("referenceProbe") == "true"
-        glassProbe = arguments?.getString("glassProbe") == "true"
         perfettoProbe = arguments?.getString("perfettoProbe") == "true"
         dragProbe = arguments?.getString("dragProbe") == "true"
         navInteractionProbe = arguments?.getString("navInteractionProbe") == "true"
-        glassSwitchProbe = arguments?.getString("glassSwitchProbe") == "true"
         start()
     }
 
     override fun onStart() {
         super.onStart()
-        if (glassSwitchProbe) {
-            GlassSwitchProbe(this).run()
+        if (settingsUiProbe) {
+            SettingsUiProbe(this).run()
             return
         }
         if (navInteractionProbe) {
             NavigationInteractionProbe(this).run()
-            return
-        }
-        if (glassProbe) {
-            GlassRenderingProbe(this).run()
             return
         }
         if (navigationProbe) {
@@ -94,23 +87,39 @@ class ConfigBridgeInstrumentation : Instrumentation() {
     }
 
     private fun runChecks(prefs: SharedPreferences, report: StringBuilder) {
+        val features = Catalog.featureCards.flatMap { it.categories }
+        val appearance = Catalog.themeCards.flatMap { it.categories }
+        check(appearance.map { it.id } == listOf("global_glass", "glass_nav", "top_visual", "rank"))
+        check(appearance.flatMap { it.toggles }.all {
+            it.key.startsWith("glass_") || it.key in setOf("rank_equal_columns", "hide_status_bar")
+        })
+        check(features.size == 15 && Catalog.theme.groups.all { it.toggles.isEmpty() })
+        check((features + appearance).map { it.id }.distinct().size == 19)
+        val keys = Catalog.pages.flatMap { it.groups }.flatMap { it.toggles }.map { it.key } + Catalog.customizationKeys
+        check(keys.distinct().size == keys.size && keys.filter(PrivacyRules::settingKey).toSet() ==
+            Rules.allSettingKeys().filterNot(Rules::isIntKey).toSet())
+        report.appendLine("PASS unique controls across 15 feature and 4 theme categories")
         val validKeys = Catalog.allToggleKeys.filter { PrivacyRules.settingKey(it) }
-        check(validKeys.size == 61) { "Expected 61 valid catalog keys, found ${validKeys.size}" }
+        check(validKeys.size == 95) { "Expected 95 valid catalog keys, found ${validKeys.size}" }
         check(validKeys.size == validKeys.distinct().size) { "Duplicate valid catalog keys" }
-        check("__launcher_hidden__" !in validKeys && GlassLevel.KEY_GLASS !in validKeys) {
+        check("__launcher_hidden__" !in validKeys && "glass_level" !in validKeys) {
             "Launcher or glass key leaked into the Boolean whitelist"
         }
         check(validKeys.all { Catalog.defaultOn(it) == Rules.defaultOn(it) }) {
             "Catalog defaults differ from Java Rules.defaultOn"
         }
-        report.appendLine("PASS 61 unique valid catalog keys and Java default parity")
+        check(Catalog.featureIntKeys.size == 8 && Catalog.featureIntKeys.toSet() == Rules.INT_KEYS.toSet())
+        report.appendLine("PASS 8 integer controls and Java key parity")
+        report.appendLine("PASS 95 unique valid catalog keys and Java default parity")
 
         check(prefs.edit().clear()
             .putBoolean("enabled", true)
             .putBoolean("in_app_entry", false)
+            .putInt("glass_level", 2) // 旧版的本地选项应被忽略。
             .putString("debug", "legacy-wrong-type")
             .commit()) { "Fixture preferences commit failed" }
         val bridge = ConfigBridge(targetContext)
+        check("glass_level" !in bridge.snapshot() && "glass_level" !in Catalog.featureIntKeys)
         val allKeys = (Catalog.allToggleKeys + ConfigBridge.STARTUP_KEYS).distinct()
         val initial = allKeys.associateWith { key ->
             when (key) {
@@ -122,7 +131,6 @@ class ConfigBridgeInstrumentation : Instrumentation() {
         check(allKeys.associateWith(bridge::get) == initial) {
             "Initialization lost a persisted Boolean, a catalog default, or a startup key"
         }
-        check(bridge.glass.value == GlassLevel.None) { "Initial glass default is not None" }
         report.appendLine("PASS prefs.all plus catalog defaults; wrong-type Boolean fallback")
 
         // Flush state creation before observing any mutation under test.
@@ -169,12 +177,10 @@ class ConfigBridgeInstrumentation : Instrumentation() {
             check(bridge.set("in_app_entry", true))
             check(bridge.set("hide_reader_live_popup", true))
             check(bridge.setStartupTab(first))
-            bridge.setGlass(GlassLevel.Ultra)
-            check(bridge.glass.value == GlassLevel.Ultra) { "Glass fixture commit failed" }
             Snapshot.sendApplyNotifications()
             val resetDefaults = allKeys.associateWith { key ->
                 when (key) {
-                    "in_app_entry", "hide_reader_live_popup" -> false
+                    "in_app_entry", "book_download", "hide_reader_live_popup" -> false
                     else -> Catalog.defaultOn(key)
                 }
             }
@@ -184,14 +190,12 @@ class ConfigBridgeInstrumentation : Instrumentation() {
                 check(values == resetDefaults) { "Reset observer saw incomplete defaults" }
             }
             check(bridge.startupTab() == null) { "Reset retained a startup selection" }
-            check(bridge.glass.value == GlassLevel.None) { "Reset did not reset glass StateFlow" }
-            check(backup(prefs) == mapOf("in_app_entry" to false, "hide_reader_live_popup" to false)) {
+            check(backup(prefs) == mapOf("in_app_entry" to false, "book_download" to false, "hide_reader_live_popup" to false)) {
                 "Reset preferences differ from the original two-explicit-false contract"
             }
             val reopened = ConfigBridge(targetContext)
             check(allKeys.associateWith(reopened::get) == resetDefaults) { "Reopened reset state differs" }
-            check(reopened.glass.value == GlassLevel.None) { "Reopened glass is not reset" }
-            report.appendLine("PASS atomic reset defaults, two explicit false values, glass and reopen")
+            report.appendLine("PASS atomic reset defaults, three explicit false values and reopen")
         } finally {
             observer.stop()
             observer.clear()

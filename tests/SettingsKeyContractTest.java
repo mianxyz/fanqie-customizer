@@ -22,7 +22,7 @@ public final class SettingsKeyContractTest {
      */
     private static final String[] UI_INT_KEYS = {
         "glass_bar_alpha", "glass_bar_blur", "glass_bar_corner",
-        "glass_bar_margin", "glass_bar_bottom", "glass_bar_style", "glass_bar_width", "glass_bar_bounce",
+        "glass_bar_margin", "glass_bar_bottom", "glass_bar_style", "glass_bar_width", "glass_bar_bounce", "glass_bar_icon_size",
     };
 
     /** Every key surfaced by the Compose UI as a boolean toggle. */
@@ -49,18 +49,19 @@ public final class SettingsKeyContractTest {
         "glass_global_enabled", "glass_global_card_text", "glass_global_panels", "glass_global_rank_cover",
         "glass_global_store_liquid", "glass_global_mine_liquid", "rank_equal_columns", "glass_rank_edge_feather",
         "hide_search_bar", "hide_widget_prompt",
-        "glass_bottom_bar_swipe",
+        "glass_bottom_bar_swipe", "glass_bar_legacy_icons", "glass_bar_icons_only",
         "hide_banner", "hide_reader_ads", "hide_reader_live_popup", "hide_splash_ad", "hide_games",
         // mine
         "hide_income", "hide_frequent_games",
         "mine_order", "mine_history", "mine_message", "mine_creator",
-        "mine_reservation", "mine_like", "mine_download", "mine_game", "mine_help", "mine_vip",
+        "mine_reservation", "mine_like", "mine_download", "mine_game", "mine_help", "mine_vip", "mine_shop", "mine_urge_update",
+        "phone_video_creation","phone_interest","phone_notes","phone_seen_people","phone_guide","phone_wallet","phone_activity","phone_public_welfare",
         // tablet
         "pad_video_creation", "pad_interest", "pad_notes", "pad_seen_people",
         "pad_guide", "pad_wallet", "pad_activity", "pad_public_welfare", "pad_urge_update",
         // tools / diagnostics
-        "show_book_id", "book_id_search", "force_open_removed", "raw_read_counts",
-        "hide_update_popup", "debug", "trace_ab", "local_vip", "in_app_entry",
+        "book_download", "show_book_id", "book_id_search", "force_open_removed", "raw_read_counts",
+        "hide_update_popup", "hide_push_prompt", "hide_coupon_popup", "debug", "trace_ab", "local_vip", "in_app_entry",
     };
 
     public static void main(String[] args) {
@@ -84,7 +85,7 @@ public final class SettingsKeyContractTest {
         check(!Rules.defaultOn("hide_reader_live_popup"),
             "reader live popup is opt-in, never on by default");
         for (String key : UI_KEYS) {
-            if (key.equals("in_app_entry") || key.equals("glass_global_card_text")
+            if (key.equals("in_app_entry") || key.equals("book_download") || key.equals("glass_global_card_text")
                     || key.equals("glass_global_panels")) {
                 check(Rules.defaultOn(key), "default-on key: " + key);
                 continue;
@@ -98,7 +99,7 @@ public final class SettingsKeyContractTest {
         // 悄悄把非开关项暴露给宿主。
         // 导出集合 = 布尔键 + 整型键，必须与 UI 暴露的两组键完全一致。
         Set<String> exported = new TreeSet<>(Arrays.asList(Rules.allSettingKeys()));
-        check(exported.size() == 90, "88 retained plus independent tablet urge key");
+        check(exported.size() == 106, "105 previous settings plus icon size slider");
         Set<String> ui = new TreeSet<>(Arrays.asList(UI_KEYS));
         ui.addAll(Arrays.asList(UI_INT_KEYS));
         Set<String> missing = new TreeSet<>(ui);

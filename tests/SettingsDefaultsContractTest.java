@@ -20,13 +20,22 @@ public final class SettingsDefaultsContractTest {
         expected.add("glass_bar_width");
         expected.add("glass_bar_bounce");
         expected.add("mine_vip");
+        expected.add("mine_shop");
+        expected.add("mine_urge_update");
+        expected.addAll(List.of("phone_video_creation","phone_interest","phone_notes","phone_seen_people","phone_guide","phone_wallet","phone_activity","phone_public_welfare"));
+        expected.add("book_download");
+        expected.add("hide_push_prompt");
+        expected.add("hide_coupon_popup");
         expected.add("pad_urge_update");
         expected.add("glass_rank_edge_feather");
         expected.add("glass_global_store_liquid");
         expected.add("glass_global_mine_liquid");
+        expected.add("glass_bar_legacy_icons");
+        expected.add("glass_bar_icons_only");
+        expected.add("glass_bar_icon_size");
         expected.remove("hide_rank_recommend");
         String[] current = Rules.allSettingKeys();
-        check(current.length == 90, "exact old+new inventory length");
+        check(current.length == 106, "exact old+new inventory length");
         check(new TreeSet<>(Arrays.asList(current)).equals(expected), "exact old+new inventory");
         for (String[] fields : frozen.values()) {
             String key = fields[0];
@@ -54,7 +63,10 @@ public final class SettingsDefaultsContractTest {
         check(!Rules.defaultOn("rank_equal_columns") && !Rules.isIntKey("rank_equal_columns"), "rank columns opt-in boolean");
         check(!Rules.defaultOn("pad_urge_update")&&!Rules.isIntKey("pad_urge_update")&&PrivacyRules.settingKey("pad_urge_update"), "urge opt-in synchronized boolean");
         check(!Rules.defaultOn(null) && !Rules.defaultOn("unknown_setting"), "unknown defaults off");
-        System.out.println("SettingsDefaultsContractTest passed (89 keys, original 88 defaults unchanged)");
+        check(!Rules.defaultOn("glass_bar_legacy_icons") && !Rules.isIntKey("glass_bar_legacy_icons") && PrivacyRules.settingKey("glass_bar_legacy_icons"), "legacy icons opt-in synchronized boolean");
+        check(!Rules.defaultOn("glass_bar_icons_only") && !Rules.isIntKey("glass_bar_icons_only") && PrivacyRules.settingKey("glass_bar_icons_only"), "icons only opt-in synchronized boolean");
+        check(Rules.isIntKey("glass_bar_icon_size") && Rules.intDefault("glass_bar_icon_size") == 22 && PrivacyRules.settingKey("glass_bar_icon_size"), "icon size int key");
+        System.out.println("SettingsDefaultsContractTest passed (106 keys, historical defaults unchanged)");
     }
     private static void check(boolean condition, String message) {
         if (!condition) throw new AssertionError(message);

@@ -7,7 +7,7 @@ import android.view.View;
 public class FeatureHooksTest {
     public static class Channel {public String title;public int tabType;Channel(String t,int k){title=t;tabType=k;}}
     public static class Tabs {public List<Channel> tabItem;public int tabIndex;Tabs(List<Channel> list,int selected){tabItem=list;tabIndex=selected;}}
-    public enum Kind {MyOrder,MyMessage,GoldBalance,Setting,Unknown,Bookmark,PublicWelfare}
+    public enum Kind {MyOrder,MyMessage,GoldBalance,Setting,Unknown,Bookmark,PublicWelfare,MyUrge}
     public static class Cell {
         public String myTabCellName;public Kind myTabCellType;public List<Cell> myTabSubCellData;public List<Kind> myTabSubCell;
         Cell(String title,Kind type){myTabCellName=title;myTabCellType=type;}
@@ -43,6 +43,39 @@ public class FeatureHooksTest {
         List<NativeItem> nativeItems=List.of(new NativeItem("我的订单"),new NativeItem("设置"));
         Object filtered=invoke(f,"filterNativeItems",nativeItems);
         check(((List<?>)filtered).size()==1&&nativeItems.size()==2,"legacy items filtered without modifying source list");
+        for (int mask=0; mask<8; mask++) {
+            flags.clear();
+            if ((mask&1)!=0) flags.add("mine_shop");
+            if ((mask&2)!=0) flags.add("mine_order");
+            if ((mask&4)!=0) flags.add("channel_shop");
+            Cell shop=new Cell("商城",Kind.MyOrder);
+            group.myTabSubCellData=List.of(shop,order,setting);
+            invoke(f,"filterMinePlan",new Plan(List.of(group)));
+            check(group.myTabSubCellData.contains(shop)==((mask&1)==0)
+                    && group.myTabSubCellData.contains(order)==((mask&2)==0)
+                    && group.myTabSubCellData.contains(setting),"independent menu switches "+mask);
+            Channel shopChannel=new Channel("商城",15);
+            Tabs store=new Tabs(List.of(rec,shopChannel),0);
+            invoke(f,"filterChannels",store);
+            check(store.tabItem.contains(shopChannel)==((mask&4)==0),"independent shop channel "+mask);
+        }
+        for (boolean wide : new boolean[]{false,true}) for (int mask=0;mask<4;mask++) {
+            tablet[0]=wide;
+            flags.clear();
+            if ((mask&1)!=0) flags.add("mine_urge_update");
+            if ((mask&2)!=0) flags.add("pad_urge_update");
+            boolean hide=(mask & (wide?2:1))!=0;
+            Cell urge=new Cell(null,Kind.MyUrge);
+            group.myTabSubCellData=List.of(urge,setting);
+            group.myTabSubCell=List.of(Kind.MyUrge,Kind.Setting);
+            invoke(f,"filterMinePlan",new Plan(List.of(group)));
+            check(group.myTabSubCellData.equals(hide?List.of(setting):List.of(urge,setting)),"urge cell layout");
+            check(group.myTabSubCell.equals(hide?List.of(Kind.Setting):List.of(Kind.MyUrge,Kind.Setting)),"urge enum layout");
+            NativeItem entry=new NativeItem(" 我的催更\u00a0"), other=new NativeItem("我的催更说明"), read=new NativeItem("继续阅读");
+            Object list=invoke(f,"filterNativeItems",List.of(entry,other,read));
+            check(list.equals(hide?List.of(other,read):List.of(entry,other,read)),"exact title only");
+        }
+        tablet[0]=false;
         flags.clear();flags.add("pad_notes");
         Cell notes=new Cell("我的笔记",Kind.Bookmark);Plan phone=new Plan(List.of(notes,setting));invoke(f,"filterMinePlan",phone);
         check(phone.cellViewList.equals(List.of(notes,setting)),"tablet setting does not alter phone RPC menus");

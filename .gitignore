@@ -11,3 +11,4 @@ app/build/
 work/
 .reference/
 *.apk
+__pycache__/

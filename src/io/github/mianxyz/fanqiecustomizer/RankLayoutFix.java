@@ -124,5 +124,6 @@ final class RankLayoutFix {
         }
     }
     private static boolean under(View v,View panel){for(View at=v;at!=null;){if(at==panel)return true;at=at.getParent() instanceof View?(View)at.getParent():null;}return false;}
-    private static String id(View v){try{return HostSymbols.canonicalResource(v.getResources().getResourceEntryName(v.getId()));}catch(Throwable ignored){return "";}}
+    private static final Map<android.content.res.Resources,Map<Integer,String>> idCache=new WeakHashMap<>();
+    private static String id(View v){if(v==null)return "";int rid=v.getId();if(rid==View.NO_ID||rid==0)return "";android.content.res.Resources res=v.getResources();synchronized(idCache){Map<Integer,String> map=idCache.get(res);if(map!=null){String hit=map.get(rid);if(hit!=null)return hit;}String name;try{name=HostSymbols.canonicalResource(res.getResourceEntryName(rid));}catch(Throwable ignored){name="";}if(map==null){map=new HashMap<>();idCache.put(res,map);}if(map.size()<4096)map.put(rid,name);return name;}}
 }

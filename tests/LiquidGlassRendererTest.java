@@ -35,7 +35,7 @@ public final class LiquidGlassRendererTest {
         check(!a.equals(LiquidGlassRenderer.Rules.params(100, 20, 10, 1, 2, 100, true, true, false)), "theme invalidates cache");
         check(!a.equals(LiquidGlassRenderer.Rules.params(100, 20, 10, 1, 2, 100, false, false, false)), "mode invalidates cache");
         check(!a.equals(LiquidGlassRenderer.Rules.params(101, 20, 10, 1, 2, 100, false, true, false)), "size invalidates cache");
-        String source = Files.readString(Path.of("src/io/github/mianxyz/fanqiecustomizer/LiquidGlassRenderer.java"));
+        String source = Files.readString(Path.of("src/io/github/mianxyz/fanqiecustomizer/LiquidGlassRenderer.kt"));
         String agsl = LiquidGlassRenderer.SOURCE;
         check(agsl.contains("uniform shader content;") && agsl.contains("uniform float2 size;"), "input and size contract");
         for (String name : new String[]{"corner", "density", "alpha", "dark", "pill", "dragging", "activity", "direction"}) {
@@ -46,9 +46,9 @@ public final class LiquidGlassRendererTest {
         check(source.contains("createChainEffect(outer, inner)"), "blur then refract");
         check(source.contains("node.setRenderEffect(cachedEffect)"), "node-only destination");
         check(!source.contains("setInputShader(") && !source.contains("Bitmap") && !source.contains("View" + ".setRenderEffect"), "no bitmap or view pipeline");
-        check(source.contains("params.equals(cachedParams)"), "stable parameters reuse native effect");
-        check(source.contains("disabled = true;") && source.contains("if (disabled ||"), "permanent failure fuse");
-        String reset = source.substring(source.indexOf("public void reset()"), source.indexOf("private void emit"));
+        check(source.contains("params != cachedParams"), "stable parameters reuse native effect");
+        check(source.contains("disabled = true") && source.contains("if (disabled ||"), "permanent failure fuse");
+        String reset = source.substring(source.indexOf("fun reset()"), source.indexOf("private fun emit"));
         check(!reset.contains("disabled =") && !reset.contains("initialized ="), "reset keeps failure and one-time logging guards");
         check(agsl.contains("roundbox(p +") && agsl.contains("roundbox(p -"), "difference normals");
         check(agsl.contains("mix(1.08, 1.14, pill * centre)"), "legacy 1.08 to 1.14x lens bounds");
@@ -58,6 +58,13 @@ public final class LiquidGlassRendererTest {
         check(agsl.contains("* outAlpha") && agsl.contains("smoothstep(-aa, aa, dist)"), "premultiplied antialiased output");
         check(agsl.contains("float4 fogColor = float4(fogRgb * fogAlpha, fogAlpha)") && agsl.contains("mix(fogColor, liquidColor, activity)"), "quiet fixed fog transitions to raw lens in premultiplied space");
         check(agsl.contains("mix(liquidColor, mix(fogColor, liquidColor, activity), pill)"), "non-pill panels preserve sampled liquid output");
+        var spring = new LiquidGlassRenderer.Spring(0f);
+        spring.target = 1f;
+        spring.step(0.016f, 0f, 0.5f);
+        spring.step(0.016f, -10f, 0.5f);
+        spring.step(0.016f, 250f, 1.0f);
+        spring.step(0.016f, 250f, Float.NaN);
+        check(Float.isFinite(spring.value) && Float.isFinite(spring.velocity), "spring guards invalid stiffness/damping");
         System.out.println("LiquidGlassRendererTest passed");
     }
     private static void close(float actual, float expected, String message) {

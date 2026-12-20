@@ -42,6 +42,7 @@ final class GlobalGlassSurfaces {
     private Application application;
     private CardGlassHooks cards;
     private boolean lastCardEnabled;
+    private boolean lastTopPanels,topLayersDirty;
     private final Set<View> rankLayouts=Collections.newSetFromMap(new WeakHashMap<View,Boolean>());
     private boolean rankEqual(){return host.on("enabled")&&host.on("rank_equal_columns");}
     private void restoreRankLayouts(View root){for(View panel:new ArrayList<>(rankLayouts))if(panel==null||root==null||panel.getRootView()==root){RankLayoutFix.restore(panel);rankLayouts.remove(panel);}}
@@ -85,6 +86,7 @@ final class GlobalGlassSurfaces {
         if(!panels()){g.restoreRanks(null);for(View v:new ArrayList<>(g.surfaces.keySet()))g.restore(v);}
         if(panels()&&g.rankCover()){for(Map.Entry<View,Surface> e:new ArrayList<>(g.surfaces.entrySet()))if(e.getValue().rankPanel)g.restore(e.getKey());}
         else for(Surface s:new ArrayList<>(g.surfaces.values()))s.dirty=true;
+        g.topLayersDirty=true;
         g.startTick();
     });}
     private final Set<View> discoveryRoots=Collections.newSetFromMap(new WeakHashMap<View,Boolean>());
@@ -113,7 +115,8 @@ final class GlobalGlassSurfaces {
             boolean busy=false;for(Activity a:resumed.keySet())if(a!=null&&ScrollWorkGate.busy(a.getWindow().getDecorView())){busy=true;break;}
             if(busy){main.postDelayed(this,500);return;}
             restoreTopBackdrops(false);
-            for(View layer:new ArrayList<>(nativeTopLayers.keySet()))if(layer!=null&&layer.isAttachedToWindow())layer.invalidate();
+            boolean currentPanels=panels();
+            if(topLayersDirty||currentPanels!=lastTopPanels){topLayersDirty=false;lastTopPanels=currentPanels;for(View layer:new ArrayList<>(nativeTopLayers.keySet()))if(layer!=null&&layer.isAttachedToWindow())layer.invalidate();}
             boolean cardEnabled=cardText();if(cards!=null&&lastCardEnabled!=cardEnabled){lastCardEnabled=cardEnabled;cards.invalidateAll();}
             if(!rankEqual())restoreRankLayouts(null);
 
@@ -213,11 +216,13 @@ final class GlobalGlassSurfaces {
     private void discoverNativeTop(View header){
         for(View child:descendants(header)){
             TopLayer state=nativeTopLayers.get(child);if(state==null){state=new TopLayer();nativeTopLayers.put(child,state);}
-            state.headerTree=true;sampleNativeTop(child);
+            boolean wasHeaderTree=state.headerTree;state.headerTree=true;if(!wasHeaderTree)child.invalidate();sampleNativeTop(child);
         }
-        List<View> topCandidates=descendants(header.getRootView());
-        for(View candidate:topCandidates)if(TopRules.candidate(idName(candidate))&&visibleSource(candidate)
-                &&("fa_".equals(idName(candidate))?hasId(candidate,"gat"):ancestorId(candidate,"fa_")))sampleTopBackdrop(candidate);
+        View root=header.getRootView();
+        for(String name:new String[]{"ik","c7q","gat","fa_","kn0","ar"}){
+            View candidate=id(root,name);
+            if(visibleSource(candidate)&&("fa_".equals(name)?hasId(candidate,"gat"):ancestorId(candidate,"fa_")))sampleTopBackdrop(candidate);
+        }
         if(header.getParent() instanceof ViewGroup){ViewGroup parent=(ViewGroup)header.getParent();
             for(int i=0;i<parent.getChildCount();i++){View sibling=parent.getChildAt(i);
                 if("e3e".equals(idName(sibling))&&HostSymbols.name("com.facebook.drawee.view.SimpleDraweeView").equals(sibling.getClass().getName()))sampleNativeTop(sibling);
@@ -264,9 +269,12 @@ final class GlobalGlassSurfaces {
         static boolean candidate(String id){return "ik".equals(id)||"c7q".equals(id)||"gat".equals(id)||"fa_".equals(id)||"kn0".equals(id)||"ar".equals(id);}
         static boolean whitePixel(int color){int a=color>>>24,r=(color>>>16)&255,g=(color>>>8)&255,b=color&255;return a>=240&&r>=235&&g>=235&&b>=235&&Math.max(r,Math.max(g,b))-Math.min(r,Math.min(g,b))<=8;}
     }
+    private final Set<String> sampledTopBgKeys=new HashSet<>();
     private void sampleTopBackdrop(View view){
         Drawable current=view.getBackground();if(current instanceof TopPageBackground)return;
         String key="top-bg:"+System.identityHashCode(view)+":"+System.identityHashCode(current)+":"+view.getWidth()+"x"+view.getHeight();
+        if(!sampledTopBgKeys.add(key))return;
+        if(sampledTopBgKeys.size()>512){sampledTopBgKeys.clear();sampledTopBgKeys.add(key);}
         boolean first=logged.add(key);
         Bitmap bitmap=Bitmap.createBitmap(16,16,Bitmap.Config.ARGB_8888);boolean white=true;int count=0;
         try{
@@ -287,11 +295,13 @@ final class GlobalGlassSurfaces {
     }
     private final class TopPageBackground extends Drawable {
         final WeakReference<View> owner;final Drawable original;
+        private final Paint paint = new Paint();
+        private final Rect saved = new Rect();
         TopPageBackground(View view,Drawable drawable){owner=new WeakReference<>(view);original=drawable;}
-        public void draw(Canvas canvas){View view=owner.get();if(view!=null&&panels()&&visibleStoreOwner(view)){Paint paint=new Paint();paint.setColor(night(view.getContext())?0xff15161b:0xfff6f6f6);canvas.drawRect(getBounds(),paint);return;}Rect saved=new Rect(original.getBounds());try{original.setBounds(getBounds());original.draw(canvas);}finally{original.setBounds(saved);}}
+        public void draw(Canvas canvas){View view=owner.get();if(view!=null&&panels()&&visibleStoreOwner(view)){paint.setColor(night(view.getContext())?0xff15161b:0xfff6f6f6);canvas.drawRect(getBounds(),paint);return;}saved.set(original.getBounds());try{original.setBounds(getBounds());original.draw(canvas);}finally{original.setBounds(saved);}}
         public boolean getPadding(Rect rect){return original.getPadding(rect);}public int getMinimumWidth(){return original.getMinimumWidth();}public int getMinimumHeight(){return original.getMinimumHeight();}
         public int getIntrinsicWidth(){return original.getIntrinsicWidth();}public int getIntrinsicHeight(){return original.getIntrinsicHeight();}
-        public void getOutline(Outline outline){Rect saved=new Rect(original.getBounds());try{original.setBounds(getBounds());original.getOutline(outline);}finally{original.setBounds(saved);}}
+        public void getOutline(Outline outline){saved.set(original.getBounds());try{original.setBounds(getBounds());original.getOutline(outline);}finally{original.setBounds(saved);}}
         public void setAlpha(int alpha){}public void setColorFilter(ColorFilter filter){}public int getOpacity(){return PixelFormat.OPAQUE;}
     }
     private void clearBenefitBackdrops(Surface surface,View panel){
@@ -426,7 +436,7 @@ final class GlobalGlassSurfaces {
     }
     private static boolean visibleSource(View v){return v!=null&&SourceRules.visible(v.isShown(),v.getAlpha(),v.getWidth(),v.getHeight());}
     private Method publicMethod(String owner,String name,Class<?>... parameters)throws Exception{Class<?> type=HostSymbols.type(owner,loader);return type.getMethod(HostSymbols.publicMethodName(type,name,parameters),parameters);}
-    private boolean night(Context c){try{return Boolean.TRUE.equals(publicMethod("com.dragon.read.base.skin.SkinManager","isNightMode").invoke(null));}catch(Throwable e){return (c.getResources().getConfiguration().uiMode&48)==32;}}
+    private boolean night(Context c){return HostTheme.isNight(c);}
     /** Shared pure-source bridge: caller owns Canvas/DrawScope clipping and actual dimensions. */
     void drawPureSource(Canvas canvas,View owner,String kind,float width,float height){recordPureSource(canvas,owner,kind,width,height);}
     private View recordPureSource(Canvas canvas,View owner,String kind,float width,float height){
@@ -492,12 +502,11 @@ final class GlobalGlassSurfaces {
         if(!(object instanceof View))return null;
         for(View v=(View)object;v!=null;){Surface s=surfaces.get(v);if(s!=null&&s.search)return s;ViewParent p=v.getParent();v=p instanceof View?(View)p:null;}return null;
     }
-    private boolean searchSymbolPreflight(){if(HostSymbols.isBaseline())return true;try{Class<?> painter=HostSymbols.type("wi3.e",loader);painter.getDeclaredField(HostSymbols.fieldName(painter,"f"));painter.getDeclaredField(HostSymbols.fieldName(painter,"g"));Class<?> base=HostSymbols.type("androidx.compose.ui.graphics.painter.Painter",loader);painter.getDeclaredConstructor(base,base,float.class);publicMethod("androidx.compose.runtime.SnapshotStateKt","mutableStateOf$default",Object.class,HostSymbols.type("androidx.compose.runtime.SnapshotMutationPolicy",loader),int.class,Object.class);return true;}catch(Throwable error){logIssue("search symbols unavailable "+error.getClass().getSimpleName());return false;}}
+    private boolean searchSymbolPreflight(){if(HostSymbols.isBaseline())return true;try{Class<?> painter=HostSymbols.type("wi3.e",loader);painter.getDeclaredField(HostSymbols.fieldName(painter,"f"));painter.getDeclaredField(HostSymbols.fieldName(painter,"g"));Class<?> base=HostSymbols.type("androidx.compose.ui.graphics.painter.Painter",loader);painter.getDeclaredConstructor(base,base,float.class);ComposeState.factory(loader);return true;}catch(Throwable error){logIssue("search symbols unavailable "+error.getClass().getSimpleName());return false;}}
     private void installSearchPainter(){
         try{
             Class<?> state=HostSymbols.type("androidx.compose.runtime.State",loader),mutable=HostSymbols.type("androidx.compose.runtime.MutableState",loader);
-            Method factory=publicMethod("androidx.compose.runtime.SnapshotStateKt","mutableStateOf$default",Object.class,HostSymbols.type("androidx.compose.runtime.SnapshotMutationPolicy",loader),int.class,Object.class);
-            searchDrawVersion=factory.invoke(null,0,null,2,null);searchStateRead=state.getMethod(HostSymbols.publicMethodName(state,"getValue"));searchStateWrite=mutable.getMethod(HostSymbols.publicMethodName(mutable,"setValue",Object.class),Object.class);
+            searchDrawVersion=ComposeState.initial(loader);searchStateRead=state.getMethod(HostSymbols.publicMethodName(state,"getValue"));searchStateWrite=mutable.getMethod(HostSymbols.publicMethodName(mutable,"setValue",Object.class),Object.class);
         }catch(Throwable e){logIssue("search snapshot state "+e);}
         try{
             Class<?> lambda=HostSymbols.type("com.dragon.read.kmp.bookmall.search.SearchWordDisplayViewKMP$b",loader);
@@ -542,7 +551,7 @@ final class GlobalGlassSurfaces {
                     if(owner==null||!Float.isFinite(w)||!Float.isFinite(h)||w<owner.getWidth()*.8f||h<owner.getHeight()*.8f||w>owner.getWidth()*1.1f||h>owner.getHeight()*1.1f)return chain.proceed();
                     Canvas canvas=(Canvas)nativeCanvas.invoke(null,getCanvas.invoke(getContext.invoke(ds)));
                     if(canvas==null||!canvas.isHardwareAccelerated())return chain.proceed();
-                    searchPainterSurfaces.put(chain.getThisObject(),s);int save=canvas.save();try{s.paint(canvas,new RectF(0,0,w,h));}finally{canvas.restoreToCount(save);}return null;
+                    searchPainterSurfaces.put(chain.getThisObject(),s);int save=canvas.save();try{s.areaRect.set(0,0,w,h);s.paint(canvas,s.areaRect);}finally{canvas.restoreToCount(save);}return null;
                 }catch(Throwable e){logIssue("mine search ColorPainter draw "+e);return chain.proceed();}
             });
             }catch(Throwable e){logIssue("mine search ColorPainter hook "+e);}
@@ -558,15 +567,15 @@ final class GlobalGlassSurfaces {
                     Object ds=chain.getArg(0);Canvas canvas=(Canvas)nativeCanvas.invoke(null,getCanvas.invoke(getContext.invoke(ds)));
                     long packed=((Number)size.invoke(ds)).longValue();float w=Float.intBitsToFloat((int)(packed>>>32)),h=Float.intBitsToFloat((int)packed);
                     if(canvas==null||!canvas.isHardwareAccelerated()||!Float.isFinite(w)||!Float.isFinite(h)||w<=0||h<=0)return chain.proceed();
-                    searchPainterSurfaces.put(chain.getThisObject(),s);s.paint(canvas,new RectF(0,0,w,h));return null;
+                    searchPainterSurfaces.put(chain.getThisObject(),s);s.areaRect.set(0,0,w,h);s.paint(canvas,s.areaRect);return null;
                 }catch(Throwable e){logIssue("search draw wi3.e.j(f0.h) [wi3.e.f/g; f0.h.U0()/c(); f0.a$b.a(); androidx.compose.ui.graphics.c.a(g0)]: "+e);return chain.proceed();}
             });
         }catch(Throwable e){logIssue("search hook wi3.e.j(f0.h) [wi3.e.f/g; f0.h.U0()/c(); f0.a$b.a(); androidx.compose.ui.graphics.c.a(g0)]: "+e);}
     }
     private static final class TransparentBackground extends Drawable {
-        final Drawable original;TransparentBackground(Drawable d){original=d;}
+        final Drawable original;private final Rect saved=new Rect();TransparentBackground(Drawable d){original=d;}
         public void draw(Canvas c){}public void setAlpha(int a){}public void setColorFilter(ColorFilter f){}public int getOpacity(){return PixelFormat.TRANSLUCENT;}
-        public void getOutline(Outline o){Rect before=new Rect(original.getBounds());try{original.setBounds(getBounds());original.getOutline(o);}finally{original.setBounds(before);}}
+        public void getOutline(Outline o){saved.set(original.getBounds());try{original.setBounds(getBounds());original.getOutline(o);}finally{original.setBounds(saved);}}
         public boolean getPadding(Rect r){return original.getPadding(r);}public int getMinimumWidth(){return original.getMinimumWidth();}public int getMinimumHeight(){return original.getMinimumHeight();}public int getIntrinsicWidth(){return original.getIntrinsicWidth();}public int getIntrinsicHeight(){return original.getIntrinsicHeight();}
     }
     private final class Surface extends Drawable implements View.OnAttachStateChangeListener {
@@ -577,6 +586,13 @@ final class GlobalGlassSurfaces {
         final float blur,radius;final String kind;final boolean search,dialog;
         final Map<View,Drawable> cleared=new WeakHashMap<>();
         final Paint brush=new Paint(Paint.ANTI_ALIAS_FLAG|Paint.FILTER_BITMAP_FLAG);
+        final RectF drawBounds=new RectF(),areaRect=new RectF();
+        final Path shapePath=new Path(),maskPath=new Path();
+        final float[] radiiBuf=new float[8];
+        final int[] posA=new int[2],posB=new int[2];
+        LinearGradient tintShader;
+        float gradTop=Float.NaN,gradBottom=Float.NaN;
+        int gradTopColor,gradBottomColor;
         boolean alive=true,night,dirty=true,liquidActive;RenderNode node;Bitmap bitmap;int width,height;
         final LiquidGlassRenderer liquid=new LiquidGlassRenderer(message->host.log("GlobalGlass "+message));
         boolean wantsLiquid(View v){
@@ -598,11 +614,11 @@ final class GlobalGlassSurfaces {
         }
         void install(){View v=owner.get();if(v!=null&&alive)setPreservingPadding(v,this);}
         void clear(View child){if(cleared.containsKey(child)||child.getBackground()==null)return;Drawable bg=child.getBackground();cleared.put(child,bg);setPreservingPadding(child,new TransparentBackground(bg));}
-        void releaseNode(){if(node!=null){node.discardDisplayList();node=null;}liquid.reset();}
+        void releaseNode(){if(Build.VERSION.SDK_INT>=29&&node!=null)node.discardDisplayList();node=null;liquid.reset();}
         void release(){releaseNode();if(bitmap!=null&&!bitmap.isRecycled())bitmap.recycle();bitmap=null;
             for(Map.Entry<View,Drawable> entry:new ArrayList<>(cleared.entrySet()))if(entry.getKey()!=null&&entry.getKey().getBackground() instanceof TransparentBackground&&((TransparentBackground)entry.getKey().getBackground()).original==entry.getValue())setPreservingPadding(entry.getKey(),entry.getValue());cleared.clear();}
         void ensureRankBackground(View v){if(!alive||!rankPanel)return;if(!panels()||rankCover()){restore(v);return;}if(v.getBackground()!=this){original=v.getBackground();install();}v.invalidate();}
-        void prepareRankNode(View v){if(!rankPanel||!alive||!panels()||rankCover())return;boolean recovered=node!=null&&!node.hasDisplayList();if(node==null){width=Math.max(1,Math.round(v.getWidth()*SCALE));height=Math.max(1,Math.round(v.getHeight()*SCALE));node=new RenderNode("PulpPureGlass-"+kind);node.setPosition(0,0,width,height);node.setClipToBounds(true);}if(!node.hasDisplayList()){RecordingCanvas rc=node.beginRecording(width,height);try{rc.drawColor(storeBackdropColor(v.getContext()));}finally{node.endRecording();}float sigma=blur*dp(v)*SCALE;node.setRenderEffect(RenderEffect.createBlurEffect(sigma,sigma,Shader.TileMode.CLAMP));dirty=true;}host.log("GlobalGlass rank attach cached=true node="+node.hasDisplayList()+" recovered="+recovered+" identity="+System.identityHashCode(node));}
+        void prepareRankNode(View v){if(Build.VERSION.SDK_INT<31||!rankPanel||!alive||!panels()||rankCover())return;boolean recovered=node!=null&&!node.hasDisplayList();if(node==null){width=Math.max(1,Math.round(v.getWidth()*SCALE));height=Math.max(1,Math.round(v.getHeight()*SCALE));node=new RenderNode("PulpPureGlass-"+kind);node.setPosition(0,0,width,height);node.setClipToBounds(true);}if(!node.hasDisplayList()){RecordingCanvas rc=node.beginRecording(width,height);try{rc.drawColor(storeBackdropColor(v.getContext()));}finally{node.endRecording();}float sigma=blur*dp(v)*SCALE;node.setRenderEffect(RenderEffect.createBlurEffect(sigma,sigma,Shader.TileMode.CLAMP));dirty=true;}host.log("GlobalGlass rank attach cached=true node="+node.hasDisplayList()+" recovered="+recovered+" identity="+System.identityHashCode(node));}
         public void onViewAttachedToWindow(View v){if(rankPanel){ensureRankBackground(v);prepareRankNode(v);}}
         public void onViewDetachedFromWindow(View v){if(!rankPanel)restore(v);}
         public boolean getPadding(Rect out){out.set(backgroundPadding);return paddingResult;}
@@ -622,20 +638,20 @@ final class GlobalGlassSurfaces {
             View v=owner.get();if(v==null)return;
             if(!panels()||!alive||!canvas.isHardwareAccelerated()){drawOriginal(canvas);return;}
             int saved=canvas.save();boolean failed=false;
-            try{paint(canvas,new RectF(getBounds()));}
+            try{drawBounds.set(getBounds());paint(canvas,drawBounds);}
             catch(Throwable error){failed=true;logIssue("native draw "+error.getClass().getSimpleName());}
             finally{canvas.restoreToCount(saved);}
             if(failed){drawOriginal(canvas);WeakReference<View> weak=owner;
                 main.post(()->{View view=weak.get();if(view!=null&&surfaces.get(view)==this)restore(view);});}
         }
         private Path shape(RectF area,float inset){
-            Path p=new Path();if(nativeRadii!=null&&nativeRadii.length==8){float[] r=nativeRadii.clone();for(int i=0;i<r.length;i++)r[i]=Math.max(0,r[i]-inset);p.addRoundRect(area,r,Path.Direction.CW);}
-            else p.addRoundRect(area,Math.max(0,radius-inset),Math.max(0,radius-inset),Path.Direction.CW);return p;
+            shapePath.reset();if(nativeRadii!=null&&nativeRadii.length==8){for(int i=0;i<8;i++)radiiBuf[i]=Math.max(0,nativeRadii[i]-inset);shapePath.addRoundRect(area,radiiBuf,Path.Direction.CW);}
+            else shapePath.addRoundRect(area,Math.max(0,radius-inset),Math.max(0,radius-inset),Path.Direction.CW);return shapePath;
         }
         private Path maskEdges(RectF area,float inset){
-            float r=Math.max(0,Math.min(radius-inset,Math.min(area.width(),area.height())/2));Path p=new Path();
-            p.moveTo(area.left,area.top);p.lineTo(area.left,area.bottom-r);p.quadTo(area.left,area.bottom,area.left+r,area.bottom);
-            p.lineTo(area.right-r,area.bottom);p.quadTo(area.right,area.bottom,area.right,area.bottom-r);p.lineTo(area.right,area.top);return p;
+            float r=Math.max(0,Math.min(radius-inset,Math.min(area.width(),area.height())/2));maskPath.reset();
+            maskPath.moveTo(area.left,area.top);maskPath.lineTo(area.left,area.bottom-r);maskPath.quadTo(area.left,area.bottom,area.left+r,area.bottom);
+            maskPath.lineTo(area.right-r,area.bottom);maskPath.quadTo(area.right,area.bottom,area.right,area.bottom-r);maskPath.lineTo(area.right,area.top);return maskPath;
         }
         private void recordDrama(Canvas c,float w,float h){
             // Background Drawable only. Never View.draw, Surface/Texture, parent or window capture.
@@ -655,6 +671,7 @@ final class GlobalGlassSurfaces {
             View v=owner.get();if(v!=null&&logged.add("drama-source:"+idName(v)))host.log("GlobalGlass drama source=background-drawable-only id="+idName(v)+" drawable="+(original==null?"theme-solid-fallback":original.getClass().getName())+" dark="+night+" blurDp="+blur+" videoSampling=false pixelCopy=false");
         }
         void paint(Canvas canvas,RectF bounds){
+            if(Build.VERSION.SDK_INT<31){drawOriginal(canvas);return;}
             View v=owner.get();if(v==null||bounds.width()<=0||bounds.height()<=0)return;
             View anchor=sourceAnchor==null?null:sourceAnchor.get();View recordOwner=bottomMask&&anchor!=null?anchor:v;
             float recordWidth=recordOwner==v?bounds.width():recordOwner.getWidth(),recordHeight=recordOwner==v?bounds.height():recordOwner.getHeight();
@@ -674,16 +691,20 @@ final class GlobalGlassSurfaces {
                     else {recording.scale(SCALE,SCALE);if("drama".equals(kind))recordDrama(recording,bounds.width(),bounds.height());else recordedSource=recordPureSource(recording,recordOwner,kind,recordWidth,recordHeight);}}
                 finally{node.endRecording();}dirty=false;logSource(recordedSource,kind);
             }
-            int save=canvas.save();canvas.translate(bounds.left,bounds.top);RectF area=new RectF(0,0,bounds.width(),bounds.height());Path clip=shape(area,0);canvas.clipPath(clip);
-            int scale=canvas.save();if(recordOwner!=v){int[] src=new int[2],dst=new int[2];recordOwner.getLocationOnScreen(src);v.getLocationOnScreen(dst);canvas.translate(src[0]-dst[0],src[1]-dst[1]);}
+            int save=canvas.save();canvas.translate(bounds.left,bounds.top);areaRect.set(0,0,bounds.width(),bounds.height());RectF area=areaRect;Path clip=shape(area,0);canvas.clipPath(clip);
+            int scale=canvas.save();if(recordOwner!=v){recordOwner.getLocationOnScreen(posA);v.getLocationOnScreen(posB);canvas.translate(posA[0]-posB[0],posA[1]-posB[1]);}
             canvas.scale(1f/SCALE,1f/SCALE);canvas.drawRenderNode(node);canvas.restoreToCount(scale);
             boolean series="drama".equals(kind)&&"ggr".equals(idName(v));
             float tintTop=0,tintBottom=area.height();
-            if(bottomMask&&anchor!=null){int[] a=new int[2],b=new int[2];anchor.getLocationOnScreen(a);v.getLocationOnScreen(b);tintTop=a[1]-b[1];tintBottom=tintTop+anchor.getHeight();}
+            if(bottomMask&&anchor!=null){anchor.getLocationOnScreen(posA);v.getLocationOnScreen(posB);tintTop=posA[1]-posB[1];tintBottom=tintTop+anchor.getHeight();}
             boolean dramaSearch="drama".equals(kind)&&blur==LIGHT;
             int top=dramaSearch?0x301E2028:series?0x3E1A1E26:liquidActive?(night?0x202B2D36:0x18EDF0F3):night?0x992b2d36:0x66edf0f3;
             int bottom=dramaSearch?0x42242832:series?0x521A1E26:liquidActive?(night?0x28181A21:0x10F4F5F7):night?0xb0181a21:0x33f4f5f7;
-            brush.setStyle(Paint.Style.FILL);brush.setShader(new LinearGradient(0,tintTop,0,tintBottom,top,bottom,Shader.TileMode.CLAMP));canvas.drawRect(area,brush);brush.setShader(null);
+            if(tintShader==null||gradTop!=tintTop||gradBottom!=tintBottom||gradTopColor!=top||gradBottomColor!=bottom){
+                tintShader=new LinearGradient(0,tintTop,0,tintBottom,top,bottom,Shader.TileMode.CLAMP);
+                gradTop=tintTop;gradBottom=tintBottom;gradTopColor=top;gradBottomColor=bottom;
+            }
+            brush.setStyle(Paint.Style.FILL);brush.setShader(tintShader);canvas.drawRect(area,brush);brush.setShader(null);
             logApplied("optics="+(liquidActive?"liquid":"frosted")+" source="+kind+" owner="+idName(v)+" parentSource="+(bottomMask?"fue":"self"));
             float stroke=.75f*dp(v);brush.setStyle(Paint.Style.STROKE);brush.setStrokeWidth(stroke);brush.setColor(dramaSearch?0x40FFFFFF:series?0x4DFFFFFF:night?0x42ffffff:0x1F000000);area.inset(stroke/2,stroke/2);if(bottomMask)canvas.drawPath(maskEdges(area,stroke/2),brush);else if(nativeRadii!=null)canvas.drawPath(shape(area,stroke/2),brush);else canvas.drawRoundRect(area,Math.max(0,radius-stroke/2),Math.max(0,radius-stroke/2),brush);
             area.inset(stroke,stroke);brush.setColor(night?0x22ffffff:0x88FFFFFF);if(bottomMask)canvas.drawPath(maskEdges(area,1.5f*stroke),brush);else if(nativeRadii!=null)canvas.drawPath(shape(area,1.5f*stroke),brush);else canvas.drawRoundRect(area,Math.max(0,radius-1.5f*stroke),Math.max(0,radius-1.5f*stroke),brush);brush.setStyle(Paint.Style.FILL);canvas.restoreToCount(save);

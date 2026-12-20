@@ -59,6 +59,7 @@ internal object QrSaver {
     }
 
     /** API 29+：MediaStore 直写，无需任何存储权限。 */
+    @androidx.annotation.RequiresApi(Build.VERSION_CODES.Q)
     private fun saveModern(context: Context, bitmap: Bitmap, displayName: String): Uri? {
         val resolver = context.contentResolver
         val collection = MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
@@ -93,7 +94,9 @@ internal object QrSaver {
             resolver.openOutputStream(uri)?.use { writeBitmap(bitmap, it) }
                 ?: throw IllegalStateException("openOutputStream returned null")
             val done = ContentValues().apply { put(MediaStore.Images.Media.IS_PENDING, 0) }
-            resolver.update(uri, done, null, null)
+            if (resolver.update(uri, done, null, null) != 1) {
+                throw IllegalStateException("MediaStore update failed")
+            }
             return uri
         } catch (error: Throwable) {
             // 半成品不能留在相册里，否则用户会看到一张打不开的图。
@@ -111,7 +114,12 @@ internal object QrSaver {
         )
         if (!album.isDirectory && !album.mkdirs()) return null
         val file = File(album, displayName)
-        FileOutputStream(file).use { writeBitmap(bitmap, it) }
+        try {
+            FileOutputStream(file).use { writeBitmap(bitmap, it) }
+        } catch (error: Throwable) {
+            file.delete()
+            throw error
+        }
 
         val values = ContentValues().apply {
             put(MediaStore.Images.Media.DISPLAY_NAME, displayName)

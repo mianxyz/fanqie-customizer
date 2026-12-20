@@ -164,7 +164,19 @@ final class ReaderAdHooks {
         deoptimize("com.dragon.read.ad.exciting.video.BdpLiveAdServiceImpl","realOpenLive");
     }
     private void livePush(Class<?> type)throws Throwable{
-        Method method=type.getMethod(HostSymbols.publicMethodName(type,"showPush",android.app.Activity.class,HostSymbols.type("kotlin.jvm.functions.Function1",loader)),android.app.Activity.class,HostSymbols.type("kotlin.jvm.functions.Function1",loader));
+        Class<?> callback=HostSymbols.type("kotlin.jvm.functions.Function1",loader);
+        Method method;
+        if ("com.dragon.read.plugin.live.LivePluginImpl".equals(type.getName())) {
+            // The separately loaded implementation isn't in the base APK's symbol table.
+            Class<?> contract=Class.forName("com.dragon.read.plugin.common.api.live.ILivePlugin",false,loader);
+            if (!contract.isAssignableFrom(type)) return;
+            Method entry=contract.getMethod("showPush",android.app.Activity.class,callback);
+            if (entry.getReturnType()!=void.class) return;
+            method=type.getMethod(entry.getName(),entry.getParameterTypes());
+            if (method.getDeclaringClass()!=type || Modifier.isStatic(method.getModifiers())) return;
+        } else {
+            method=type.getMethod(HostSymbols.publicMethodName(type,"showPush",android.app.Activity.class,callback),android.app.Activity.class,callback);
+        }
         if(method.getReturnType()!=void.class||Modifier.isAbstract(method.getModifiers())||!livePushMethods.add(method))return;
         try{
             module.hook(method).intercept(chain->{

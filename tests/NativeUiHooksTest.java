@@ -4,7 +4,7 @@ import android.view.View;
 
 /** Verify native cache immutability, channel selection and safe submenu filtering. */
 public class NativeUiHooksTest {
-    public enum CardType {COMMON,AD_ORDER,MY_MESSAGE,VIDEO_BOOKING,MINI_GAME,FEEDBACK_AND_HELP,UNKNOWN,NOTE_CENTER,DOUYIN_WALLET,VIDEO_CREATOR,CSR_ENTRANCE}
+    public enum CardType {MY_URGE_UPDATE,COMMON,AD_ORDER,MY_MESSAGE,VIDEO_BOOKING,MINI_GAME,FEEDBACK_AND_HELP,UNKNOWN,NOTE_CENTER,DOUYIN_WALLET,VIDEO_CREATOR,CSR_ENTRANCE}
     public static class Card {
         public final CardType a;public final List<Card> b;public Object c;
         public Card(CardType type,List<Card> children){a=type;b=children;}
@@ -39,6 +39,21 @@ public class NativeUiHooksTest {
         flags.clear();check(n.filterCard(group,0)==group,"disabled menu leaves input untouched");
         check("mine_reservation".equals(Rules.mineKey(null,"VIDEO_BOOKING")),"verified reservation enum mapped");
         check(Rules.mineKey(null,"NOTE_CENTER")==null,"bookmarks are not reservations");
+        for (boolean wide : new boolean[]{false,true}) for (int mask=0;mask<4;mask++) {
+            flags.clear();
+            if ((mask&1)!=0) flags.add("mine_urge_update");
+            if ((mask&2)!=0) flags.add("pad_urge_update");
+            tablet[0]=wide;
+            boolean hide=(mask & (wide?2:1))!=0;
+            Card urge=new Card(CardType.MY_URGE_UPDATE,null);
+            Card cached=new Card(CardType.COMMON,List.of(urge,message));
+            Card filtered=(Card)n.filterCard(cached,0);
+            check(filtered.b.equals(hide?List.of(message):cached.b),"native layout and independent switches");
+            check(cached.b.equals(List.of(urge,message)),"original card retained");
+            Card last=new Card(CardType.COMMON,List.of(urge));
+            check(((Card)n.filterCard(last,0)).b.isEmpty()==hide,"last shortcut can be removed");
+        }
+        flags.clear();tablet[0]=false;
         Tab rec=new Tab("推荐",2),novel=new Tab("小说",25),future=new Tab("服务器新频道",1000);
         Mall source=new Mall();source.bookMallTabDataList=List.of(rec,novel,future);source.selectIndex=0;source.defaultTabType=2;
         source.defaultTabClientTemplate=rec.clientTemplate;source.defaultTabDataList=List.of(new Object());

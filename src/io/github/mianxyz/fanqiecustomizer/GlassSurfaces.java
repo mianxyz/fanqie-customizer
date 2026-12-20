@@ -537,11 +537,9 @@ final class GlassSurfaces {
             // ② 阴影被父容器矩形边界硬切成锐利的黑色长方形框。
             // 柔和悬浮感改由 GlassBackdropView 自己画的圆角描边体现。
             bar.setElevation(0f);
-            if (Build.VERSION.SDK_INT >= 21) bar.setTranslationZ(0f);
-            if (Build.VERSION.SDK_INT >= 28) {
-                bar.setOutlineAmbientShadowColor(Color.TRANSPARENT);
-                bar.setOutlineSpotShadowColor(Color.TRANSPARENT);
-            }
+            bar.setTranslationZ(0f);
+            bar.setOutlineAmbientShadowColor(Color.TRANSPARENT);
+            bar.setOutlineSpotShadowColor(Color.TRANSPARENT);
             bar.bringToFront();
 
             // ② 承载封面的 SuperSwipeRefreshLayout 自己不是全屏，
@@ -622,7 +620,6 @@ final class GlassSurfaces {
     /** ConstraintLayout：bottomToBottom=PARENT_ID，并清掉 bottomToTop。 */
     private void maybeFixConstraints(View v) {
         try {
-            if (Build.VERSION.SDK_INT < 17) return;
             ViewGroup.LayoutParams lp = v.getLayoutParams();
             if (lp == null) return;
             if (!lp.getClass().getName().startsWith("androidx.constraintlayout")) return;
@@ -905,18 +902,52 @@ final class GlassSurfaces {
         if(!result.isEmpty()){nativeTabCache.put(bar,result);nativeTabShapes.put(bar,shape);}
         return result;
     }
+    private static final class VisibleTabsCache {
+        ViewGroup track;
+        int shape, childCount, hiddenBits;
+        boolean enabled;
+        int visWidthHash;
+        java.util.List<Integer> measured = Collections.emptyList();
+        java.util.List<Integer> unmeasured = Collections.emptyList();
+    }
+    private final java.util.Map<View, VisibleTabsCache> visibleTabCaches = new WeakHashMap<>();
     private java.util.List<Integer> visibleTabIndices(View bar,boolean measured) {
-        java.util.List<Integer> result=new java.util.ArrayList<>();ViewGroup track=tabTrack(bar);
-        if(track==null)return result;java.util.Map<View,String> nativeViews=nativeTabs(bar);
-        java.util.Set<String> hidden=new java.util.HashSet<>();for(String key:Rules.TAB_KEYS)if(host.on(key))hidden.add(key);
+        ViewGroup track=tabTrack(bar);
+        if(track==null)return Collections.emptyList();
+        boolean enabled=host.on("enabled");
+        int hiddenBits=0;
+        for(int k=0;k<Rules.TAB_KEYS.length;k++)if(host.on(Rules.TAB_KEYS[k]))hiddenBits|=1<<k;
+        int count=track.getChildCount();
+        int shape=System.identityHashCode(track), visWidthHash=count;
+        for(int i=0;i<count;i++){
+            View child=track.getChildAt(i);
+            shape=31*shape+System.identityHashCode(child);
+            visWidthHash=31*visWidthHash+child.getVisibility();
+            visWidthHash=31*visWidthHash+child.getWidth();
+        }
+        VisibleTabsCache cache=visibleTabCaches.get(bar);
+        if(cache!=null&&cache.track==track&&cache.shape==shape&&cache.childCount==count
+                &&cache.hiddenBits==hiddenBits&&cache.enabled==enabled&&cache.visWidthHash==visWidthHash){
+            return measured?cache.measured:cache.unmeasured;
+        }
+        java.util.Map<View,String> nativeViews=nativeTabs(bar);
+        java.util.Set<String> hidden=new java.util.HashSet<>();
+        for(int k=0;k<Rules.TAB_KEYS.length;k++)if((hiddenBits&(1<<k))!=0)hidden.add(Rules.TAB_KEYS[k]);
         java.util.List<View> views=new java.util.ArrayList<>(nativeViews.keySet());
-        boolean[] mask=BottomNavigationRules.hidden(host.on("enabled"),new java.util.ArrayList<>(nativeViews.values()),hidden);
-        for(int i=0;i<track.getChildCount();i++){
+        boolean[] mask=BottomNavigationRules.hidden(enabled,new java.util.ArrayList<>(nativeViews.values()),hidden);
+        java.util.List<Integer> resM=new java.util.ArrayList<>(count), resU=new java.util.ArrayList<>(count);
+        for(int i=0;i<count;i++){
             View child=track.getChildAt(i);int n=views.indexOf(child);
             boolean main=n>=0 || (nativeViews.isEmpty()&&child instanceof ViewGroup&&clickableTab(child,0)!=null);
-            if(BottomNavigationRules.visibleSlot(main,child instanceof GlassBackdropView||child instanceof GlassPillView,child.getVisibility(),child.getWidth(),n>=0&&mask[n],measured))result.add(i);
+            boolean overlay=child instanceof GlassBackdropView||child instanceof GlassPillView;
+            if(BottomNavigationRules.visibleSlot(main,overlay,child.getVisibility(),child.getWidth(),n>=0&&mask[n],true))resM.add(i);
+            if(BottomNavigationRules.visibleSlot(main,overlay,child.getVisibility(),child.getWidth(),n>=0&&mask[n],false))resU.add(i);
         }
-        return result;
+        if(cache==null){cache=new VisibleTabsCache();visibleTabCaches.put(bar,cache);}
+        cache.track=track;cache.shape=shape;cache.childCount=count;cache.hiddenBits=hiddenBits;
+        cache.enabled=enabled;cache.visWidthHash=visWidthHash;
+        cache.measured=resM;cache.unmeasured=resU;
+        return measured?resM:resU;
     }
     private boolean visibleTab(View bar,int index){return visibleTabIndices(bar,true).contains(index);}
     private float slotWidth(View bar,int index){ViewGroup track=tabTrack(bar);return track!=null&&visibleTab(bar,index)?track.getChildAt(index).getWidth():0f;}
@@ -953,10 +984,13 @@ final class GlassSurfaces {
         private final View bar;
         GlassPillView(View bar){super(bar.getContext());this.bar=bar;setWillNotDraw(false);setClickable(false);setFocusable(false);setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);}
         private final LiquidGlassRenderer liquid = new LiquidGlassRenderer(host::log);
+        private final Paint pillPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint liquidShadowPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final RectF pillRect = new RectF();
         private RenderNode lensNode;
-        void resetLiquid(){PillState state=pills.get(bar);if(state!=null&&state.velocityTracker!=null){state.velocityTracker.recycle();state.velocityTracker=null;}liquid.reset();if(lensNode!=null){lensNode.setRenderEffect(null);lensNode.discardDisplayList();}invalidate();}
+        void resetLiquid(){PillState state=pills.get(bar);if(state!=null&&state.velocityTracker!=null){state.velocityTracker.recycle();state.velocityTracker=null;}liquid.reset();if(Build.VERSION.SDK_INT>=31&&lensNode!=null){lensNode.setRenderEffect(null);lensNode.discardDisplayList();}invalidate();}
         @Override protected void onDetachedFromWindow(){resetLiquid();super.onDetachedFromWindow();}
-        @Override protected void onDraw(Canvas canvas){drawPill(canvas,bar,getWidth(),getHeight()-(dockedStyle()?bar.getPaddingBottom():0),isDark(bar));}
+        @Override protected void onDraw(Canvas canvas){drawPill(canvas,this,bar,getWidth(),getHeight()-(dockedStyle()?bar.getPaddingBottom():0),isDark(bar));}
     }
 
     private final java.util.Map<View,java.lang.ref.WeakReference<ViewGroup>> tabTracks=new WeakHashMap<>();
@@ -968,23 +1002,30 @@ final class GlassSurfaces {
     private float slotCenter(View bar,int index){ViewGroup track=tabTrack(bar);if(track==null||!visibleTab(bar,index))return Float.NaN;
         View child=track.getChildAt(index);int[] cp=new int[2],bp=new int[2];child.getLocationOnScreen(cp);bar.getLocationOnScreen(bp);return cp[0]-bp[0]+child.getWidth()/2f;}
     private int slotAt(View bar,float x){java.util.List<Integer> visible=visibleTabIndices(bar,true);int[] indices=new int[visible.size()];float[] centers=new float[visible.size()];for(int n=0;n<visible.size();n++){indices[n]=visible.get(n);centers[n]=slotCenter(bar,indices[n]);}return BottomNavigationRules.nearest(x,indices,centers);}
-    private void drawPill(Canvas canvas,View bar,int w,int h,boolean dark){
-        if(!barEnabled()||(!liquidStyle()&&!glassFlag("glass_bottom_bar_swipe")))return;
+    private void drawPill(Canvas canvas,GlassPillView pill,View bar,int w,int h,boolean dark){
+        boolean classic=classicStyle();
+        if(!barEnabled()||(!liquidStyle()&&!classic&&!glassFlag("glass_bottom_bar_swipe")))return;
         ViewGroup track=tabTrack(bar);java.util.List<Integer> visible=visibleTabIndices(bar,true);if(visible.isEmpty())return;int count=track.getChildCount();
         PillState state=pills.computeIfAbsent(bar,key->new PillState());
         int index=reconciledTab(bar,state);if(!visible.contains(index))index=visible.get(0);float target=slotCenter(bar,index);
         if(!state.drag&&!state.pressed)animatePill(bar,index,false);
-        float density=bar.getResources().getDisplayMetrics().density,inset=5*density,slot=Float.isNaN(state.width)?slotWidth(bar,index):state.width;
+        float density=bar.getResources().getDisplayMetrics().density,inset=(classic?4:5)*density,slot=Float.isNaN(state.width)?slotWidth(bar,index):state.width;
         float half=Math.max(1,slot/2-inset),center=Float.isNaN(state.center)?target:Math.max(inset+half,Math.min(w-inset-half,state.center));
-        RectF rect=new RectF(center-half,inset,center+half,h-inset);
+        RectF rect=pill.pillRect;rect.set(center-half,inset,center+half,h-inset);
         if(liquidStyle()){float sx=Math.max(.82f,Math.min(1.28f,state.sx.value)),sy=Math.max(.82f,Math.min(1.28f,state.sy.value));rect.inset(-rect.width()*(sx-1f)/2f,-rect.height()*(sy-1f)/2f);}
-        Paint paint=new Paint(Paint.ANTI_ALIAS_FLAG);
-        if(liquidStyle() && drawLiquidPill(canvas,bar,rect,density,dark,state))return;
-        paint.setColor(dark?0x2EFFFFFF:0x99FFFFFF);canvas.drawRoundRect(rect,rect.height()/2,rect.height()/2,paint);
-        paint.setStyle(Paint.Style.STROKE);paint.setStrokeWidth(Math.max(1,density));paint.setColor(dark?0x48FFFFFF:0xCCFFFFFF);canvas.drawRoundRect(rect,rect.height()/2,rect.height()/2,paint);
+        if(liquidStyle() && drawLiquidPill(canvas,pill,bar,rect,density,dark,state))return;
+        Paint paint=pill.pillPaint;paint.setStyle(Paint.Style.FILL);
+        if(classic){
+            float radius=Math.min(rect.height()/2f,Math.max(10f*density,dp(liveInt("glass_bar_corner"),density)-4f*density));
+            paint.setColor(dark?0x3AFFFFFF:0x24141822);
+            canvas.drawRoundRect(rect,radius,radius,paint);
+            return;
+        }
+        paint.setColor(BarInteractionRules.pillFill(dark));canvas.drawRoundRect(rect,rect.height()/2,rect.height()/2,paint);
+        paint.setStyle(Paint.Style.STROKE);paint.setStrokeWidth(Math.max(1,density));paint.setColor(BarInteractionRules.pillStroke(dark));canvas.drawRoundRect(rect,rect.height()/2,rect.height()/2,paint);
     }
-    private boolean drawLiquidPill(Canvas canvas,View bar,RectF rect,float density,boolean dark,PillState state){
-        GlassPillView pill=pillViews.get(bar);
+    private boolean drawLiquidPill(Canvas canvas,GlassPillView pill,View bar,RectF rect,float density,boolean dark,PillState state){
+        if(Build.VERSION.SDK_INT<33)return false;
         if(pill==null||!(bar instanceof ViewGroup)||!canvas.isHardwareAccelerated())return false;
         if(pill.lensNode!=null)pill.lensNode.discardDisplayList();
         GlassBackdropView backdrop=null;ViewGroup group=(ViewGroup)bar;
@@ -1001,7 +1042,7 @@ final class GlassSurfaces {
             try{rc.translate(-rect.left,-rect.top);rc.scale(1f/SCALE,1f/SCALE);rc.drawRenderNode(backdrop.sourceNode);recorded=true;}
             finally{try{pill.lensNode.endRecording();}finally{if(!recorded)pill.lensNode.discardDisplayList();}}
         }catch(Throwable error){pill.lensNode.discardDisplayList();return false;}
-        Paint shadow=new Paint(Paint.ANTI_ALIAS_FLAG);shadow.setStyle(Paint.Style.STROKE);
+        Paint shadow=pill.liquidShadowPaint;shadow.setStyle(Paint.Style.STROKE);
         for(int i=3;i>=1;i--){shadow.setStrokeWidth(density*i);shadow.setColor(dark?0x08000000:0x06000000);canvas.drawRoundRect(rect,rect.height()/2,rect.height()/2,shadow);}
         int save=canvas.save();try{canvas.translate(rect.left,rect.top);canvas.drawRenderNode(pill.lensNode);}finally{canvas.restoreToCount(save);}
         return true;
@@ -1053,6 +1094,7 @@ final class GlassSurfaces {
         if (isStoreView(pager)) return; // Store owns a scoped viewport synchronizer, no timed blind scans.
         if (!padGuarded.add(pager)) return;
         final Runnable fix = () -> {
+            fixPending.remove(pager);
             try {
                 clearBottomPadding(pager);
                 ViewGroup g = pager instanceof ViewGroup ? (ViewGroup) pager : null;
@@ -1077,21 +1119,25 @@ final class GlassSurfaces {
             Method setItem = pager.getClass().getMethod("setCurrentItem", int.class);
             module.hook(setItem).intercept(chain -> {
                 Object result = chain.proceed();
-                pager.post(fix);
-                pager.postDelayed(fix, 300L);
+                markBarTransition(bar, 600L);
+                if (fixPending.add(pager)) {
+                    pager.post(fix);
+                    pager.postDelayed(fix, 300L);
+                }
                 // 切页后立即重算深浅并重绘，确保切回书城瞬间恢复浅色玻璃。
-                // 宿主改 Tab 文字色可能滞后于点击，补两次延迟重绘，
-                // 确保切回书城瞬间就换成浅色玻璃。
-                for (long d : new long[]{0L, 80L, 220L}) {
-                    bar.postDelayed(() -> {
-                        bar.invalidate();
-                        ViewGroup vg = bar instanceof ViewGroup ? (ViewGroup) bar : null;
-                        if (vg != null) {
-                            for (int i = 0; i < vg.getChildCount(); i++) {
-                                vg.getChildAt(i).invalidate();
+                if (invalPending.add(bar)) {
+                    for (long d : new long[]{0L, 120L, 260L}) {
+                        bar.postDelayed(() -> {
+                            if (d == 260L) invalPending.remove(bar);
+                            bar.invalidate();
+                            ViewGroup vg = bar instanceof ViewGroup ? (ViewGroup) bar : null;
+                            if (vg != null) {
+                                for (int i = 0; i < vg.getChildCount(); i++) {
+                                    vg.getChildAt(i).invalidate();
+                                }
                             }
-                        }
-                    }, d);
+                        }, d);
+                    }
                 }
                 return result;
             });
@@ -1100,6 +1146,8 @@ final class GlassSurfaces {
         pager.post(fix);
         pager.postDelayed(fix, 600L);
     }
+    private final Set<View> fixPending = Collections.newSetFromMap(new WeakHashMap<View, Boolean>());
+    private final Set<View> invalPending = Collections.newSetFromMap(new WeakHashMap<View, Boolean>());
 
     /** 清零底部 padding，并保持裁剪（防止刷新圆溢出）。 */
     private void clearBottomPadding(View v) {
@@ -1204,14 +1252,12 @@ final class GlassSurfaces {
             final int corner = dp(liveInt("glass_bar_corner"), density);
             // 背景强制透明：让下方内容（和我们的 GlassBackdropView）露出来。
             bar.setBackgroundColor(Color.TRANSPARENT);
-            if (Build.VERSION.SDK_INT >= 21) {
-                bar.setOutlineProvider(new android.view.ViewOutlineProvider() {
-                    @Override public void getOutline(View v, android.graphics.Outline o) {
-                        o.setRoundRect(0, 0, v.getWidth(), v.getHeight(), corner);
-                    }
-                });
-                bar.setClipToOutline(floating && corner > 0);
-            }
+            bar.setOutlineProvider(new android.view.ViewOutlineProvider() {
+                @Override public void getOutline(View v, android.graphics.Outline o) {
+                    o.setRoundRect(0, 0, v.getWidth(), v.getHeight(), corner);
+                }
+            });
+            bar.setClipToOutline(floating && corner > 0);
             installGlassDraw(bar, corner);
             installSwipe(bar);
             watchRedraw(bar);
@@ -1341,14 +1387,15 @@ final class GlassSurfaces {
             if (failureReasons.add(key)) host.log("Glass568 sample-fallback reason=" + reason
                     + " hw=" + canvas.isHardwareAccelerated() + " dsvVis=" + (src == null ? -1 : src.getVisibility())
                     + " dsvShown=" + (src != null && src.isShown()) + " barVis=" + bar.getVisibility()
-                    + " barShown=" + bar.isShown() + " nodeHasList=" + (node != null && node.hasDisplayList())
-                    + " sourceHasList=" + (sourceNode != null && sourceNode.hasDisplayList())
+                    + " barShown=" + bar.isShown() + " nodeHasList=" + (Build.VERSION.SDK_INT >= 29 && node != null && node.hasDisplayList())
+                    + " sourceHasList=" + (Build.VERSION.SDK_INT >= 29 && sourceNode != null && sourceNode.hasDisplayList())
                     + " rootMatch=" + (src != null && src.getRootView() == bar.getRootView())
                     + " scanRootCurrent=" + (scanRoot == bar.getRootView())
                     + " fallback=" + (liquidStyle() ? "transparent-mist" : "legacy"));
             return false;
         }
         private boolean drawRetainedSample(Canvas canvas, int w, int h) {
+            if (Build.VERSION.SDK_INT < 31) return false;
             if (!canvas.isHardwareAccelerated()) return sampleFailure(canvas, "software-canvas", null);
             if (!sampleReady || sampleRoot != bar.getRootView() || sampleTab != selectedTab(bar)
                     || sampleWidth != w || sampleHeight != h || sampleLiquid != liquidStyle()
@@ -1361,12 +1408,27 @@ final class GlassSurfaces {
         private final LiquidGlassRenderer liquid = new LiquidGlassRenderer(host::log);
         private boolean liquidApplied;
         private int effectStyle = -1;
-        void resetLiquid(){liquid.reset();liquidApplied=false;effectStyle=-1;lastBlur=Integer.MIN_VALUE;if(node!=null)node.setRenderEffect(null);invalidate();}
-        @Override protected void onDetachedFromWindow(){resetLiquid();if(node!=null)node.discardDisplayList();if(sourceNode!=null)sourceNode.discardDisplayList();if(spareNode!=null)spareNode.discardDisplayList();if(spareSourceNode!=null)spareSourceNode.discardDisplayList();sampleReady=false;sampleRoot=null;super.onDetachedFromWindow();}
+        void resetLiquid(){liquid.reset();liquidApplied=false;effectStyle=-1;lastBlur=Integer.MIN_VALUE;if(Build.VERSION.SDK_INT>=31&&node!=null)node.setRenderEffect(null);invalidate();}
+        @Override protected void onDetachedFromWindow(){
+            resetLiquid();
+            if(Build.VERSION.SDK_INT>=29){
+                if(node!=null)node.discardDisplayList();
+                if(sourceNode!=null)sourceNode.discardDisplayList();
+                if(spareNode!=null)spareNode.discardDisplayList();
+                if(spareSourceNode!=null)spareSourceNode.discardDisplayList();
+            }
+            sampleReady=false;sampleRoot=null;super.onDetachedFromWindow();
+        }
         @Override protected void onWindowVisibilityChanged(int visibility) {
             super.onWindowVisibilityChanged(visibility);
-            if (visibility == View.VISIBLE) { transitionDrawLogged=false; invalidate(); } // Re-record synchronously in the first visible draw.
+            if (visibility == View.VISIBLE) { transitionDrawLogged=false; markBarTransition(bar, 600L); invalidate(); } // Re-record synchronously in the first visible draw.
         }
+        private final Paint fallbackPaint = new Paint();
+        private final RectF fallbackRect = new RectF();
+        private final RectF rimRect = new RectF();
+        private final RectF rimInnerRect = new RectF();
+        private final Path rimPath = new Path();
+        private final Path rimInnerPath = new Path();
         private int lastBlur = Integer.MIN_VALUE;
         private float lastRadius = -1f;
         private int lastW = -1, lastH = -1, lastClipCorner = -1;
@@ -1405,10 +1467,10 @@ final class GlassSurfaces {
                         + ": " + error.getMessage());
                 // 兜底：即便出错也画一层基础玻璃，绝不透明。
                 try {
-                    Paint p = new Paint();
                     if (!drawRetainedSample(canvas, w, h)) {
-                        p.setColor(isDark(bar) ? 0x331C1C22 : 0x22FFFFFF);
-                        canvas.drawRoundRect(new RectF(0, 0, w, h), corner, corner, p);
+                        fallbackPaint.setColor(isDark(bar) ? 0x331C1C22 : 0x22FFFFFF);
+                        fallbackRect.set(0, 0, w, h);
+                        canvas.drawRoundRect(fallbackRect, corner, corner, fallbackPaint);
                     }
                 } catch (Throwable ignored) {
                 }
@@ -1440,11 +1502,13 @@ final class GlassSurfaces {
             // 实机反馈「短剧白蒙层看不清白字」→ 深色时必须换深色底。
             // 忠实跟随滑块：alpha=22 → 约 21%，alpha=70 → 约 68%。
             // 5.3.33 的 26+0.60α 让 22 算出 99（近 40%），太闷发灰。
-            int base = dark ? 0xFF1A1B20 : 0xFFFFFFFF;
+            boolean classic=classicStyle();
+            int base = classic ? (dark ? 0xFF1E2026 : 0xFFFCFCFE) : (dark ? 0xFF1A1B20 : 0xFFFFFFFF);
             int a = (int) (alpha / 100f * 255f);
             // Liquid fallback has no retained page pixels and survives RenderNode reclamation.
             // Its low optical density is independent of the opaque legacy frosted fallback.
             if (!blurred && liquidStyle()) a = dark ? 20 : 14;
+            else if (!blurred && classic) a = Math.min(242, Math.max(210, a + 40));
             else if (!blurred) a = Math.min(255, a + 90);
             fill.setColor((base & 0x00FFFFFF) | (a << 24));
             canvas.drawRect(0, 0, w, h, fill);
@@ -1458,51 +1522,80 @@ final class GlassSurfaces {
             // Pill is a separate hardware display list above this expensive backdrop.
 
             if(docked){rim.setStyle(Paint.Style.STROKE);rim.setStrokeWidth(Math.max(1f,density*0.75f));rim.setColor(dark?0x38FFFFFF:0x55FFFFFF);canvas.drawLine(0,density*0.5f,w,density*0.5f,rim);canvas.restoreToCount(save);return;}
+            if(classic){
+                float inset=Math.max(0.5f,density*0.6f);
+                float radius=Math.max(0f,corner-inset);
+                rimRect.set(inset,inset,w-inset,h-inset);
+                rimPath.reset();
+                if(radius>0)rimPath.addRoundRect(rimRect,radius,radius,Path.Direction.CW);
+                else rimPath.addRect(rimRect,Path.Direction.CW);
+                rim.setStyle(Paint.Style.STROKE);
+                rim.setStrokeWidth(Math.max(1f,density));
+                rim.setColor(dark?0x60FFFFFF:0xA5FFFFFF);
+                canvas.drawPath(rimPath,rim);
+                if(!dark){
+                    float outer=Math.max(1f,density*0.75f);
+                    rim.setStrokeWidth(outer);
+                    rim.setColor(0x18000000);
+                    rimRect.set(outer*0.5f,outer*0.5f,w-outer*0.5f,h-outer*0.5f);
+                    rimPath.reset();
+                    if(corner>0)rimPath.addRoundRect(rimRect,corner,corner,Path.Direction.CW);
+                    else rimPath.addRect(rimRect,Path.Direction.CW);
+                    canvas.drawPath(rimPath,rim);
+                }
+                canvas.restoreToCount(save);
+                return;
+            }
             // 细描边全部向内缩进 1.5dp 并沿圆角走，绝不画 0..w 的直白杠。
             // 之前紧贴边界画横线，会被 clipToOutline 切残成上下两根细长白条。
             float inset = 1.5f * density;
             float radius = Math.max(0f, corner - inset);
-            android.graphics.RectF ring = new android.graphics.RectF(
-                    inset, inset, w - inset, h - inset);
-            Path edge = new Path();
+            rimRect.set(inset, inset, w - inset, h - inset);
+            rimPath.reset();
             if (radius > 0) {
-                edge.addRoundRect(ring, radius, radius, Path.Direction.CW);
+                rimPath.addRoundRect(rimRect, radius, radius, Path.Direction.CW);
             } else {
-                edge.addRect(ring, Path.Direction.CW);
+                rimPath.addRect(rimRect, Path.Direction.CW);
             }
             rim.setStrokeWidth(Math.max(1f, density));
             rim.setStyle(Paint.Style.STROKE);
             if (dark) {
                 // 深色页：柔和半透白，单线。
                 rim.setColor(0x33FFFFFF);
-                canvas.drawPath(edge, rim);
+                canvas.drawPath(rimPath, rim);
             } else {
                 // 浅色页：极淡半透灰外线 + 柔和微白内高光，双线。
                 rim.setColor(0x22000000);
-                canvas.drawPath(edge, rim);
+                canvas.drawPath(rimPath, rim);
                 float thin = Math.max(1f, density * 0.8f);
                 rim.setStrokeWidth(thin);
                 rim.setColor(0x55FFFFFF);
-                android.graphics.RectF inner = new android.graphics.RectF(
-                        inset + thin, inset + thin, w - inset - thin, h - inset - thin);
-                Path edge2 = new Path();
+                rimInnerRect.set(inset + thin, inset + thin, w - inset - thin, h - inset - thin);
+                rimInnerPath.reset();
                 float r2 = Math.max(0f, radius - thin);
                 if (r2 > 0) {
-                    edge2.addRoundRect(inner, r2, r2, Path.Direction.CW);
+                    rimInnerPath.addRoundRect(rimInnerRect, r2, r2, Path.Direction.CW);
                 } else {
-                    edge2.addRect(inner, Path.Direction.CW);
+                    rimInnerPath.addRect(rimInnerRect, Path.Direction.CW);
                 }
-                canvas.drawPath(edge2, rim);
+                canvas.drawPath(rimInnerPath, rim);
             }
             canvas.restoreToCount(save);
         }
 
         /** 离屏录制 InterceptSelectViewPager 与底栏重叠区域并模糊。 */
+        private final int[] barPos = new int[2], srcPos = new int[2];
+        private RenderEffect cachedBlurEffect;
+        private View[] cachedBarLayers;
+        private final ThreadLocal<Boolean> recordingViewport = ThreadLocal.withInitial(() -> Boolean.FALSE);
         private boolean drawBlurred(Canvas canvas, int w, int h, int blur, float density){
             // Keep the last committed frame until a complete dsv recording replaces it.
             // Tab/root/size validation prevents retained bookstore pixels crossing pages.
             if (Build.VERSION.SDK_INT < 31) {
                 return sampleFailure(canvas, "api-below-31", null);
+            }
+            if (Boolean.TRUE.equals(recordingViewport.get())) {
+                return drawRetainedSample(canvas, w, h);
             }
 
             View src = mainContentViewport(bar);
@@ -1522,45 +1615,48 @@ final class GlassSurfaces {
             spareNode = null; spareSourceNode = null;
             try {
                 if (node == null) node = new RenderNode("glassSrc");
-                node.setPosition(0, 0, Math.max(1, Math.round(w * SCALE)),
-                        Math.max(1, Math.round(h * SCALE)));
+                int rw = Math.max(1, Math.round(w * SCALE)), rh = Math.max(1, Math.round(h * SCALE));
+                node.setPosition(0, 0, rw, rh);
                 int raw = Math.max(0, Math.min(2, blur));
-                float radius = (raw == 0 ? 0f : raw == 1 ? 16f : 64f) * density;
-                int style=liquidStyle()?2:dockedStyle()?1:0;
-                if(style!=effectStyle){resetLiquid();effectStyle=style;}
+                int style=liquidStyle()?2:classicStyle()?3:dockedStyle()?1:0;
+                float radius = (raw == 0 ? 0f : style == 3 ? (raw == 1 ? 10f : 24f) : (raw == 1 ? 16f : 64f)) * density;
+                if(style!=effectStyle){resetLiquid();effectStyle=style;cachedBlurEffect=null;}
                 boolean previousLiquid=liquidApplied;
-                liquidApplied=style==2&&liquid.apply(node,Math.max(1,Math.round(w*SCALE)),Math.max(1,Math.round(h*SCALE)),dp(liveInt("glass_bar_corner"),density)*SCALE,density*SCALE,raw,liveAlpha>=0?liveAlpha:host.intValue("glass_bar_alpha"),isDark(bar),false,false);
+                liquidApplied=style==2&&liquid.apply(node,rw,rh,dp(liveInt("glass_bar_corner"),density)*SCALE,density*SCALE,raw,liveAlpha>=0?liveAlpha:host.intValue("glass_bar_alpha"),isDark(bar),false,false);
                 if (!liquidApplied) {
-                    node.setRenderEffect(radius == 0f ? null : RenderEffect.createBlurEffect(
-                            radius * SCALE, radius * SCALE, Shader.TileMode.CLAMP));
-                    lastBlur = raw;
-                    lastRadius = radius;
-                    host.log("Glass blur config: raw=" + raw + " radiusPx=" + radius + " scale=" + SCALE);
+                    if (lastBlur != raw || lastRadius != radius || (radius > 0f && cachedBlurEffect == null)) {
+                        cachedBlurEffect = radius == 0f ? null : RenderEffect.createBlurEffect(
+                                radius * SCALE, radius * SCALE, Shader.TileMode.CLAMP);
+                        lastBlur = raw;
+                        lastRadius = radius;
+                        host.log("Glass blur config: raw=" + raw + " radiusPx=" + radius + " scale=" + SCALE);
+                    }
+                    node.setRenderEffect(cachedBlurEffect);
                 }
-                int[] barPos = new int[2];
-                int[] srcPos = new int[2];
                 bar.getLocationOnScreen(barPos);
                 src.getLocationOnScreen(srcPos);
                 float dx = barPos[0] - srcPos[0];
                 float dy = barPos[1] - srcPos[1];
 
                 if(sourceNode==null)sourceNode=new RenderNode("glassViewport");
-                sourceNode.setPosition(0,0,Math.max(1,Math.round(w*SCALE)),Math.max(1,Math.round(h*SCALE)));
-                RecordingCanvas rc = sourceNode.beginRecording(
-                        Math.max(1, Math.round(w * SCALE)),
-                        Math.max(1, Math.round(h * SCALE)));
+                sourceNode.setPosition(0,0,rw,rh);
+                RecordingCanvas rc = sourceNode.beginRecording(rw, rh);
                 boolean recorded = false;
+                recordingViewport.set(Boolean.TRUE);
                 try {
                     rc.scale(SCALE, SCALE);
                     // View.draw does not apply the parent dispatchDraw scroll transform.
                     // Record main content viewport (all transitioning children), never child zero.
-                    rc.translate(-dx - src.getScrollX(), -dy - src.getScrollY());
+                    float ox = dx + src.getScrollX(), oy = dy + src.getScrollY();
+                    rc.translate(-ox, -oy);
+                    rc.clipRect(ox, oy, ox + w, oy + h);
                     src.draw(rc);
                     recorded = true;
                 } finally {
+                    recordingViewport.remove();
                     try { sourceNode.endRecording(); } finally { if (!recorded) sourceNode.discardDisplayList(); }
                 }
-                RecordingCanvas effectCanvas=node.beginRecording(Math.max(1,Math.round(w*SCALE)),Math.max(1,Math.round(h*SCALE)));
+                RecordingCanvas effectCanvas=node.beginRecording(rw, rh);
                 boolean effectRecorded=false;
                 try{effectCanvas.drawRenderNode(sourceNode);effectRecorded=true;}
                 finally{try{node.endRecording();}finally{if(!effectRecorded)node.discardDisplayList();}}
@@ -1600,11 +1696,13 @@ final class GlassSurfaces {
         private int purgeHostBackgrounds() {
             int clearedCount = 0;
             try {
-                // 只清三层（5.3.32 已实测可用）。
-                // 5.3.33 试过递归 purgeTree，结果把底栏自身背景也清了，
-                // 反而引入「上下白条 + 切 Tab 锁死纯白」的回归，已移除。
-                for (String name : new String[]{BOTTOM, BOTTOM_SCALE, BOTTOM_BAR}) {
-                    View v = find(bar, name, 0);
+                View[] layers = cachedBarLayers;
+                if (layers == null || layers[0] == null || layers[1] == null || layers[2] == null
+                        || !layers[0].isAttachedToWindow() || layers[0] != bar) {
+                    layers = new View[]{find(bar, BOTTOM, 0), find(bar, BOTTOM_SCALE, 0), find(bar, BOTTOM_BAR, 0)};
+                    cachedBarLayers = layers;
+                }
+                for (View v : layers) {
                     if (v != null && v != this && v.getBackground() != null) {
                         v.setBackground(null);
                         clearedCount++;
@@ -1630,6 +1728,29 @@ final class GlassSurfaces {
     private static final class BarRedrawState {
         android.view.ViewTreeObserver observer;
         android.view.ViewTreeObserver.OnPreDrawListener listener;
+        android.view.ViewTreeObserver.OnScrollChangedListener scrollListener;
+        View scrollRoot;
+        boolean backdropDirty = true, pillDirty = true, lastDark, lastLiquid;
+        long transitionUntil, lastLiquidIdleMs;
+        int lastTab = -2, lastW = -1, lastH = -1;
+        int lastBarX = Integer.MIN_VALUE, lastBarY = Integer.MIN_VALUE;
+        int lastSrcX = Integer.MIN_VALUE, lastSrcY = Integer.MIN_VALUE;
+        int lastTrackW = -1, lastTrackH = -1, lastTrackChildren = -1;
+        final int[] barScreen = new int[2];
+    }
+    void markTransition(android.app.Activity activity) {
+        if (activity == null || activity.isDestroyed()) return;
+        View bar = cachedBar(activity.getWindow().getDecorView());
+        if (bar != null) markBarTransition(bar, 600L);
+    }
+    private void markBarTransition(View bar, long durationMs) {
+        if (bar == null) return;
+        BarRedrawState state = redrawStates.get(bar);
+        if (state == null) return;
+        state.backdropDirty = true;
+        state.pillDirty = true;
+        long until = android.os.SystemClock.uptimeMillis() + durationMs;
+        if (until > state.transitionUntil) state.transitionUntil = until;
     }
     private void watchRedraw(final View bar){
         watched.add(bar);
@@ -1640,27 +1761,66 @@ final class GlassSurfaces {
         if(state==null)return;
         if(state.observer!=null&&state.observer.isAlive()&&state.listener!=null)
             state.observer.removeOnPreDrawListener(state.listener);
+        if(state.scrollRoot!=null&&state.scrollListener!=null){
+            android.view.ViewTreeObserver rootObs=state.scrollRoot.getViewTreeObserver();
+            if(rootObs.isAlive())rootObs.removeOnScrollChangedListener(state.scrollListener);
+        }
         state.observer=null;
+        state.scrollRoot=null;
     }
     private void bindBarRedraw(final View bar) {
         if(!bar.isAttachedToWindow())return;
         BarRedrawState state=redrawStates.computeIfAbsent(bar,key->new BarRedrawState());
         android.view.ViewTreeObserver observer=bar.getViewTreeObserver();
-        if(state.observer==observer&&observer.isAlive())return;
+        View root=bar.getRootView();
+        if(state.observer==observer&&observer.isAlive()&&state.scrollRoot==root)return;
         unbindBarRedraw(bar);
+        if(state.scrollListener==null)state.scrollListener=()->state.backdropDirty=true;
+        if(root!=null&&root.getViewTreeObserver().isAlive()){
+            try{root.getViewTreeObserver().addOnScrollChangedListener(state.scrollListener);state.scrollRoot=root;}
+            catch(Throwable ignored){}
+        }
         if(state.listener==null)state.listener=new android.view.ViewTreeObserver.OnPreDrawListener(){
             private long last;
             @Override public boolean onPreDraw(){
                 long now=android.os.SystemClock.uptimeMillis();
-                if(!liquidStyle()&&now-last<32L)return true;
+                boolean liquid=liquidStyle();
+                if(!liquid&&now-last<32L)return true;
                 last=now;
                 if(suspendBar(bar))return true;
                 BarReadyState ready=barReady.get(bar);if(ready!=null)queueBarReady(bar,ready);
                 if(!barEnabled()){resetLiquidPress(bar,pills.get(bar),"disabled");restoreLiquidClipping();restoreBarTree(bar,0);restoreParentBackgrounds();return true;}
                 if(!painted.contains(bar))return true;
-                if(!ScrollWorkGate.busy(bar)){updateBarStyleGeometry(bar);updateBarWidth(bar);fitTabTrack(bar);}
-                if(bar instanceof ViewGroup){ViewGroup group=(ViewGroup)bar;for(int i=0;i<group.getChildCount();i++)if(group.getChildAt(i) instanceof GlassBackdropView)group.getChildAt(i).invalidate();}
-                refreshPill(bar);updateLiquidClipping(bar);reconcilePill(bar);logBarTrack(bar);return true;
+                boolean scrollBusy=ScrollWorkGate.busy(bar);
+                if(!scrollBusy){updateBarStyleGeometry(bar);updateBarWidth(bar);fitTabTrack(bar);}
+                int tab=selectedTab(bar);
+                boolean dark=isDark(bar);
+                int bw=bar.getWidth(), bh=bar.getHeight();
+                bar.getLocationOnScreen(state.barScreen);
+                View src=mainContentViewport(bar);
+                int sx=src==null?0:src.getScrollX(), sy=src==null?0:src.getScrollY();
+                ViewGroup track=tabTrack(bar);
+                int tw=track==null?-1:track.getWidth(), th=track==null?-1:track.getHeight(), tc=track==null?-1:track.getChildCount();
+                boolean geometryChanged=bw!=state.lastW||bh!=state.lastH||state.barScreen[0]!=state.lastBarX||state.barScreen[1]!=state.lastBarY||tw!=state.lastTrackW||th!=state.lastTrackH||tc!=state.lastTrackChildren;
+                boolean tabOrThemeChanged=tab!=state.lastTab||dark!=state.lastDark||liquid!=state.lastLiquid;
+                boolean srcMoved=sx!=state.lastSrcX||sy!=state.lastSrcY;
+                PillState pillState=pills.get(bar);
+                boolean pillAnimating=pillState!=null&&(pillState.drag||pillState.pressed||(pillState.animator!=null&&pillState.animator.isRunning())||pillState.frameQueued);
+                boolean liquidIdleDue=liquid&&now-state.lastLiquidIdleMs>=120L;
+                boolean needBackdrop=state.backdropDirty||now<state.transitionUntil||scrollBusy||geometryChanged||tabOrThemeChanged||srcMoved||(liquid&&pillAnimating)||liquidIdleDue;
+                if(needBackdrop&&liquid)state.lastLiquidIdleMs=now;
+                boolean needPill=state.pillDirty||tabOrThemeChanged||geometryChanged||pillAnimating;
+                state.backdropDirty=false;state.pillDirty=false;
+                state.lastTab=tab;state.lastDark=dark;state.lastLiquid=liquid;
+                state.lastW=bw;state.lastH=bh;state.lastBarX=state.barScreen[0];state.lastBarY=state.barScreen[1];
+                state.lastSrcX=sx;state.lastSrcY=sy;
+                state.lastTrackW=tw;state.lastTrackH=th;state.lastTrackChildren=tc;
+                if(needBackdrop&&bar instanceof ViewGroup){ViewGroup group=(ViewGroup)bar;for(int i=0;i<group.getChildCount();i++)if(group.getChildAt(i) instanceof GlassBackdropView)group.getChildAt(i).invalidate();}
+                if(needPill)refreshPill(bar);
+                if(liquid||!liquidClips.isEmpty())updateLiquidClipping(bar);
+                reconcilePill(bar);
+                if(geometryChanged||tabOrThemeChanged)logBarTrack(bar);
+                return true;
             }
         };
         try{observer.addOnPreDrawListener(state.listener);state.observer=observer;host.log("Glass watch bound: bar="+System.identityHashCode(bar)+" observer="+System.identityHashCode(observer));}
@@ -1708,7 +1868,9 @@ final class GlassSurfaces {
             for(View v=track;v!=null&&v!=bar;v=v.getParent() instanceof View?(View)v.getParent():null){
                 OriginalBarState s=originalBars.get(v);if(s==null)continue;
                 ViewGroup.LayoutParams lp=v.getLayoutParams();if(lp==null)continue;
+                boolean tall=classicStyle()||legacyIconsOn();
                 boolean changed=lp.width!=s.width;lp.width=s.width;
+                if(tall&&lp.height!=ViewGroup.LayoutParams.MATCH_PARENT){lp.height=ViewGroup.LayoutParams.MATCH_PARENT;changed=true;}
                 if(lp instanceof ViewGroup.MarginLayoutParams){ViewGroup.MarginLayoutParams m=(ViewGroup.MarginLayoutParams)lp;changed|=m.leftMargin!=s.left||m.rightMargin!=s.right||m.getMarginStart()!=s.start||m.getMarginEnd()!=s.end;m.leftMargin=s.left;m.rightMargin=s.right;m.setMarginStart(s.start);m.setMarginEnd(s.end);}
                 if(changed)v.setLayoutParams(lp);
                 if(v.getPaddingLeft()!=s.pl||v.getPaddingRight()!=s.pr)v.setPadding(s.pl,v.getPaddingTop(),s.pr,v.getPaddingBottom());
@@ -1720,7 +1882,10 @@ final class GlassSurfaces {
             OriginalBarState original=originalBars.get(v);if(original!=null)original.restored=false;
             if(v.getPaddingLeft()!=0||v.getPaddingRight()!=0)v.setPadding(0,v.getPaddingTop(),0,v.getPaddingBottom());
             if(v==bar)break;
-            ViewGroup.LayoutParams lp=v.getLayoutParams();if(lp!=null){boolean changed=lp.width!=ViewGroup.LayoutParams.MATCH_PARENT;lp.width=ViewGroup.LayoutParams.MATCH_PARENT;
+            ViewGroup.LayoutParams lp=v.getLayoutParams();if(lp!=null){
+                boolean tall=classicStyle()||legacyIconsOn();
+                boolean changed=lp.width!=ViewGroup.LayoutParams.MATCH_PARENT;lp.width=ViewGroup.LayoutParams.MATCH_PARENT;
+                if(tall&&lp.height!=ViewGroup.LayoutParams.MATCH_PARENT){lp.height=ViewGroup.LayoutParams.MATCH_PARENT;changed=true;}
                 if(lp instanceof ViewGroup.MarginLayoutParams){ViewGroup.MarginLayoutParams m=(ViewGroup.MarginLayoutParams)lp;changed|=m.leftMargin!=0||m.rightMargin!=0||m.getMarginStart()!=0||m.getMarginEnd()!=0;m.leftMargin=0;m.rightMargin=0;m.setMarginStart(0);m.setMarginEnd(0);}
                 if(changed)v.setLayoutParams(lp);}
         }
@@ -1730,7 +1895,7 @@ final class GlassSurfaces {
         java.util.List<Integer> visible=visibleTabIndices(bar,false);int count=visible.size(),width=track.getWidth(),height=track.getHeight();if(count==0||width<=0||height<=0)return;
         int available=width-track.getPaddingLeft()-track.getPaddingRight();
         for(int n=0;n<count;n++){View v=track.getChildAt(visible.get(n));int left=track.getPaddingLeft()+BottomNavigationRules.slotEdge(available,n,count),right=track.getPaddingLeft()+BottomNavigationRules.slotEdge(available,n+1,count);
-            if(v.getLeft()!=left||v.getRight()!=right||v.getWidth()!=right-left){
+            if(v.getLeft()!=left||v.getRight()!=right||v.getWidth()!=right-left||v.getHeight()!=height){
                 v.measure(View.MeasureSpec.makeMeasureSpec(right-left,View.MeasureSpec.EXACTLY),View.MeasureSpec.makeMeasureSpec(height,View.MeasureSpec.EXACTLY));v.layout(left,0,right,height);
             }
         }
@@ -1754,7 +1919,10 @@ final class GlassSurfaces {
     }
     private void updateBarStyleGeometry(View bar){
         if(!(bar.getLayoutParams() instanceof ViewGroup.MarginLayoutParams))return;
-        boolean docked=dockedStyle();BarStyleGeometry saved=styleGeometry.get(bar);
+        boolean docked=dockedStyle(),classic=classicStyle(),tall=classic||legacyIconsOn();
+        BarStyleGeometry saved=styleGeometry.get(bar);
+        float density=bar.getResources().getDisplayMetrics().density;
+        int minH=tall?dp(Math.max(classic?60:0,legacyIconsOn()?LegacyTabIcons.minBarHeightDp(host.on(LegacyTabIcons.ICONS_ONLY_KEY),liveIconSize()):0),density):0;
         if(saved==null){
             if(bar.getWidth()<=0||bar.getHeight()<=0)return;
             saved=new BarStyleGeometry();ViewGroup.MarginLayoutParams lp=(ViewGroup.MarginLayoutParams)bar.getLayoutParams();
@@ -1762,28 +1930,32 @@ final class GlassSurfaces {
             saved.padLeft=bar.getPaddingLeft();saved.padTop=bar.getPaddingTop();saved.padRight=bar.getPaddingRight();saved.padBottom=bar.getPaddingBottom();saved.outline=bar.getOutlineProvider();saved.clipped=bar.getClipToOutline();
             saved.gravity=lp instanceof FrameLayout.LayoutParams?((FrameLayout.LayoutParams)lp).gravity:-1;
             OriginalBarState original=originalBars.get(bar);if(original!=null){saved.height=original.height;saved.padLeft=original.pl;saved.padTop=original.pt;saved.padRight=original.pr;saved.padBottom=original.pb;}
-            saved.style=docked?1:0;
-            if(docked){float density=bar.getResources().getDisplayMetrics().density;saved.left=dp(liveInt("glass_bar_margin"),density);saved.right=saved.left;saved.bottom=dp(liveInt("glass_bar_bottom"),density);saved.clipped=liveInt("glass_bar_corner")>0;}
+            saved.style=docked?1:classic?3:0;
+            if(docked){saved.left=dp(liveInt("glass_bar_margin"),density);saved.right=saved.left;saved.bottom=dp(liveInt("glass_bar_bottom"),density);saved.clipped=liveInt("glass_bar_corner")>0;}
             styleGeometry.put(bar,saved);
-            if(!docked){host.log("Glass bar style: style=floating swipe="+glassFlag("glass_bottom_bar_swipe"));return;}
+            if(!docked&&!classic&&!tall){host.log("Glass bar style: style=floating swipe="+glassFlag("glass_bottom_bar_swipe"));return;}
             saved.style=-1;
         }
-        int next=docked?1:0;if(saved.style==next)return;
+        int next=docked?1:classic?3:0;if(saved.style==next&&(!tall||bar.getMinimumHeight()>=minH))return;
         ViewGroup.MarginLayoutParams lp=(ViewGroup.MarginLayoutParams)bar.getLayoutParams();
         if(docked){
             lp.leftMargin=0;lp.rightMargin=0;lp.bottomMargin=0;lp.width=ViewGroup.LayoutParams.MATCH_PARENT;
             if(lp instanceof FrameLayout.LayoutParams)((FrameLayout.LayoutParams)lp).gravity=android.view.Gravity.BOTTOM;
-            int inset=0;if(Build.VERSION.SDK_INT>=23&&bar.getRootWindowInsets()!=null)inset=bar.getRootWindowInsets().getSystemWindowInsetBottom();
-            if(lp.height>0)lp.height=saved.height+inset;
-            bar.setPadding(saved.padLeft,saved.padTop,saved.padRight,saved.padBottom+inset);
+            int inset=0;if(bar.getRootWindowInsets()!=null)inset=bar.getRootWindowInsets().getSystemWindowInsetBottom();
+            int baseH=tall?Math.max(saved.height,minH):saved.height;
+            if(lp.height>0||tall)lp.height=baseH+inset;
+            int[] padding=BottomNavigationRules.dockedPadding(saved.padTop,saved.padBottom,inset);
+            bar.setPadding(padding[0],padding[1],padding[2],padding[3]);
             bar.setClipToOutline(false);
         }else{
-            lp.leftMargin=saved.left;lp.rightMargin=saved.right;lp.bottomMargin=saved.bottom;lp.width=saved.width;lp.height=saved.height;
+            lp.leftMargin=saved.left;lp.rightMargin=saved.right;lp.bottomMargin=saved.bottom;lp.width=saved.width;
+            lp.height=tall?(saved.height>0?Math.max(saved.height,minH):minH):saved.height;
             if(lp instanceof FrameLayout.LayoutParams)((FrameLayout.LayoutParams)lp).gravity=saved.gravity;
             bar.setPadding(saved.padLeft,saved.padTop,saved.padRight,saved.padBottom);bar.setOutlineProvider(new ViewOutlineProvider(){@Override public void getOutline(View view,Outline outline){outline.setRoundRect(0,0,view.getWidth(),view.getHeight(),dp(liveInt("glass_bar_corner"),view.getResources().getDisplayMetrics().density));}});bar.setClipToOutline(saved.clipped);
         }
-        saved.style=next;bar.setLayoutParams(lp);bar.setElevation(0f);bar.setTranslationZ(0f);refreshPill(bar);
-        host.log("Glass bar style: style="+(docked?"docked":"floating")+" swipe="+glassFlag("glass_bottom_bar_swipe"));
+        if(tall)bar.setMinimumHeight(minH);
+        saved.style=next;bar.setLayoutParams(lp);bar.setElevation(classic?dp(10,density):0f);bar.setTranslationZ(0f);refreshPill(bar);
+        host.log("Glass bar style: style="+(docked?"docked":classic?"classic":"floating")+" swipe="+glassFlag("glass_bottom_bar_swipe")+" icons="+legacyIconsOn());
     }
 
     /** Recompute from the current parent, never from a previously shortened layout. */
@@ -1809,7 +1981,7 @@ final class GlassSurfaces {
         ViewGroup.MarginLayoutParams lp = (ViewGroup.MarginLayoutParams) bar.getLayoutParams();
         int gravity = lp instanceof FrameLayout.LayoutParams ? ((FrameLayout.LayoutParams) lp).gravity : -1;
         if (lp instanceof FrameLayout.LayoutParams)
-            gravity = ((gravity < 0 ? android.view.Gravity.BOTTOM : gravity) & ~android.view.Gravity.HORIZONTAL_GRAVITY_MASK) | android.view.Gravity.LEFT;
+            gravity = ((gravity < 0 ? android.view.Gravity.BOTTOM : gravity) & ~android.view.Gravity.HORIZONTAL_GRAVITY_MASK) | android.view.Gravity.START;
         if (lp.width == width && lp.leftMargin == left && lp.rightMargin == right
                 && (!(lp instanceof FrameLayout.LayoutParams) || ((FrameLayout.LayoutParams) lp).gravity == gravity)) return;
         lp.width = width; lp.leftMargin = left; lp.rightMargin = right;
@@ -1826,8 +1998,12 @@ final class GlassSurfaces {
     private volatile int liveWidth = -1;
     private volatile int liveStyle = -1;
     private boolean liquidStyle(){return Build.VERSION.SDK_INT>=33&&!dockedStyle()&&(liveStyle>=0?liveStyle:host.intValue("glass_bar_style"))==2;}
+    private boolean classicStyle(){return !dockedStyle()&&(liveStyle>=0?liveStyle:host.intValue("glass_bar_style"))==3;}
     private boolean dockedStyle(){return liveStyle >= 0 ? liveStyle == 1 : host.on("glass_bottom_bar_docked") || host.intValue("glass_bar_style") == 1;}
-    private volatile Boolean liveTop,liveSwipe;
+    private volatile Boolean liveTop,liveSwipe,liveLegacyIcons;
+    private volatile int liveIconSize=-1;
+    private boolean legacyIconsOn(){return liveLegacyIcons!=null?liveLegacyIcons:host.on(LegacyTabIcons.KEY);}
+    private int liveIconSize(){return liveIconSize>=0?liveIconSize:Rules.clampInt(LegacyTabIcons.ICON_SIZE_KEY,host.intValue(LegacyTabIcons.ICON_SIZE_KEY));}
     private boolean glassFlag(String key){Boolean value="glass_top_bar".equals(key)?liveTop:liveSwipe;return value!=null?value:host.on(key);}
     private volatile int liveBlur = -1;
     private volatile int liveAlpha = -1;
@@ -1855,6 +2031,8 @@ final class GlassSurfaces {
         liveStyle=Boolean.TRUE.equals(values.get("glass_bottom_bar_docked"))?1:values.get("glass_bar_style") instanceof Integer?Rules.clampInt("glass_bar_style",(Integer)values.get("glass_bar_style")):-1;
         liveTop=values.get("glass_top_bar") instanceof Boolean?(Boolean)values.get("glass_top_bar"):null;
         liveSwipe=values.get("glass_bottom_bar_swipe") instanceof Boolean?(Boolean)values.get("glass_bottom_bar_swipe"):null;
+        liveLegacyIcons=values.get(LegacyTabIcons.KEY) instanceof Boolean?(Boolean)values.get(LegacyTabIcons.KEY):null;
+        liveIconSize=values.get(LegacyTabIcons.ICON_SIZE_KEY) instanceof Integer?Rules.clampInt(LegacyTabIcons.ICON_SIZE_KEY,(Integer)values.get(LegacyTabIcons.ICON_SIZE_KEY)):-1;
         liveBlur = blur instanceof Integer ? Rules.clampInt("glass_bar_blur", (Integer) blur) : -1;
         liveAlpha = alpha instanceof Integer ? Rules.clampInt("glass_bar_alpha", (Integer) alpha) : -1;
         host.log("Glass config source=" + source + " blur="
@@ -1871,7 +2049,7 @@ final class GlassSurfaces {
                 styleGeometry.remove(bar);updateBarStyleGeometry(bar);
                 ViewGroup.LayoutParams params=bar.getLayoutParams();if(params instanceof ViewGroup.MarginLayoutParams){((ViewGroup.MarginLayoutParams)params).bottomMargin=dockedStyle()?0:dp(liveInt("glass_bar_bottom"),bar.getResources().getDisplayMetrics().density);bar.setLayoutParams(params);}
                 bar.setOutlineProvider(new ViewOutlineProvider(){@Override public void getOutline(View v,Outline o){o.setRoundRect(0,0,v.getWidth(),v.getHeight(),dp(liveInt("glass_bar_corner"),v.getResources().getDisplayMetrics().density));}});bar.setClipToOutline(!dockedStyle());
-                updateBarWidth(bar);fitTabTrack(bar);bar.requestLayout();bar.invalidate();refreshPill(bar);
+                updateBarWidth(bar);fitTabTrack(bar);markBarTransition(bar,400L);bar.requestLayout();bar.invalidate();refreshPill(bar);
             }
         });
     }
@@ -1892,7 +2070,7 @@ final class GlassSurfaces {
                             livePrefs.unregisterOnSharedPreferenceChangeListener(blurListener);
                         livePrefs = prefs;
                         blurListener = (changed, key) -> {
-                            if (key == null || "glass_bar_margin".equals(key) || "glass_bar_corner".equals(key) || "glass_bar_bottom".equals(key) || "glass_bar_width".equals(key) || "enabled".equals(key) || "glass_bottom_bar_floating".equals(key) || "glass_bar_bounce".equals(key) || "glass_bar_blur".equals(key) || "glass_bar_alpha".equals(key) || "glass_top_bar".equals(key) || "glass_bottom_bar_swipe".equals(key) || "glass_bar_style".equals(key) || "glass_bottom_bar_docked".equals(key)) {
+                            if (key == null || "glass_bar_margin".equals(key) || "glass_bar_corner".equals(key) || "glass_bar_bottom".equals(key) || "glass_bar_width".equals(key) || "enabled".equals(key) || "glass_bottom_bar_floating".equals(key) || "glass_bar_bounce".equals(key) || "glass_bar_blur".equals(key) || "glass_bar_alpha".equals(key) || "glass_top_bar".equals(key) || "glass_bottom_bar_swipe".equals(key) || "glass_bar_style".equals(key) || "glass_bottom_bar_docked".equals(key) || LegacyTabIcons.KEY.equals(key) || LegacyTabIcons.ICON_SIZE_KEY.equals(key)) {
                                 try { acceptGlassConfig(changed.getAll(), "remote-change"); }
                                 catch (Throwable error) {
                                     liveBlur = -1; liveAlpha = -1;
@@ -1908,7 +2086,7 @@ final class GlassSurfaces {
                             SettingsProvider.METHOD, null, null);
                     java.util.Map<String, Object> entries = new java.util.HashMap<>();
                     if (data != null && data.containsKey("enabled")) {
-                        for (String key : new String[]{"glass_bar_margin", "glass_bar_corner", "glass_bar_bottom", "glass_bar_bounce", "glass_bar_blur", "glass_bar_alpha", "glass_top_bar", "glass_bottom_bar_swipe", "glass_bar_style", "glass_bar_width", "enabled", "glass_bottom_bar_floating", "glass_bottom_bar_docked"})
+                        for (String key : new String[]{"glass_bar_margin", "glass_bar_corner", "glass_bar_bottom", "glass_bar_bounce", "glass_bar_blur", "glass_bar_alpha", "glass_top_bar", "glass_bottom_bar_swipe", "glass_bar_style", "glass_bar_width", "enabled", "glass_bottom_bar_floating", "glass_bottom_bar_docked", LegacyTabIcons.KEY, LegacyTabIcons.ICON_SIZE_KEY})
                             if (data.containsKey(key)) entries.put(key, data.get(key));
                     }
                     acceptGlassConfig(entries, "provider");
@@ -1921,18 +2099,38 @@ final class GlassSurfaces {
         }, "Pulp-glass-config").start();
     }
 
+    private final java.util.Map<android.content.res.Resources, java.util.Map<Integer, String>> resourceNameCache = new WeakHashMap<>();
+    private final java.util.Map<android.content.res.Resources, java.util.Map<String, Integer>> resourceIdCache = new WeakHashMap<>();
     private String resourceName(View v) {
-        try { return HostSymbols.canonicalResource(v.getResources().getResourceEntryName(v.getId())); }
-        catch (Throwable ignored) { return ""; }
+        if (v == null) return "";
+        int id = v.getId();
+        if (id == View.NO_ID || id == 0) return "";
+        android.content.res.Resources res = v.getResources();
+        java.util.Map<Integer, String> cache = resourceNameCache.computeIfAbsent(res, k -> new java.util.HashMap<>());
+        if (cache.containsKey(id)) return cache.get(id);
+        String entry;
+        try { entry = HostSymbols.canonicalResource(res.getResourceEntryName(id)); }
+        catch (Throwable ignored) { entry = ""; }
+        if (cache.size() < 4096) cache.put(id, entry);
+        return entry;
     }
 
     private View exact(View root, String id, String cls) {
         if (root == null) return null;
-        int value = root.getResources().getIdentifier(HostSymbols.resourceName(id), "id", root.getContext().getPackageName());
+        android.content.res.Resources res = root.getResources();
+        java.util.Map<String, Integer> cache = resourceIdCache.computeIfAbsent(res, k -> new java.util.HashMap<>());
+        String key = root.getContext().getPackageName() + ":" + id;
+        Integer value = cache.get(key);
+        if (value == null) {
+            value = res.getIdentifier(HostSymbols.resourceName(id), "id", root.getContext().getPackageName());
+            if (cache.size() < 512) cache.put(key, value);
+        }
         View v = value == 0 ? null : root.findViewById(value);
         return v != null && hasType(v, cls) ? v : null;
     }
 
+    private Method fmMethod, fragmentsMethod;
+    private final java.util.Map<Class<?>, Method[]> fragMethodCache = new WeakHashMap<>();
     private void watchTargetPages(android.app.Activity activity) {
         View decor = activity.getWindow().getDecorView();
         if (!pageWatchers.add(decor)) return;
@@ -1943,9 +2141,11 @@ final class GlassSurfaces {
                 if (now - last < 300 || ScrollWorkGate.busy(decor)) return true;
                 last = now;
                 try {
-                    Object manager = activity.getClass().getMethod("getSupportFragmentManager").invoke(activity);
-                    java.util.List<?> fragments = (java.util.List<?>) manager.getClass()
-                            .getMethod("getFragments").invoke(manager);
+                    if (fmMethod == null) fmMethod = activity.getClass().getMethod("getSupportFragmentManager");
+                    Object manager = fmMethod.invoke(activity);
+                    if (fragmentsMethod == null && manager != null) fragmentsMethod = manager.getClass().getMethod("getFragments");
+                    java.util.List<?> fragments = fragmentsMethod == null || manager == null ? null : (java.util.List<?>) fragmentsMethod.invoke(manager);
+                    if (fragments == null) return true;
                     View bar = cachedBar(decor);
                     for (Object fragment : fragments) processTargetFragment(fragment, bar);
                 } catch (Throwable error) {
@@ -1962,9 +2162,14 @@ final class GlassSurfaces {
     private void processTargetFragment(Object fragment, View bar) throws Exception {
         if (fragment == null) return;
         Class<?> type = fragment.getClass();
-        View root = (View) type.getMethod("getView").invoke(fragment);
+        Method[] methods = fragMethodCache.get(type);
+        if (methods == null) {
+            methods = new Method[]{type.getMethod("getView"), type.getMethod("getTag")};
+            fragMethodCache.put(type, methods);
+        }
+        View root = (View) methods[0].invoke(fragment);
         if (root == null || !root.isShown()) return;
-        String tag = (String) type.getMethod("getTag").invoke(fragment);
+        String tag = (String) methods[1].invoke(fragment);
         if ("NewBookMallFragment".equals(tag)) {
 
             syncStorePages(root);
@@ -1984,13 +2189,22 @@ final class GlassSurfaces {
             extendTarget(exact(root, "fa_", "com.dragon.read.component.biz.impl.bookshelf.tab.NoInterceptCoordinatorLayout"), bar);
             View outer = targetScrollable(root, 0);
             if (outer != null) clearOuterSafety(outer);
-        } else if ("FanqieMineFragmentV2".equals(tag)) {
+        } else if ("FanqieMineFragmentV2".equals(tag) || "KmpFanqieMineFragment".equals(tag)) {
 
             if (root.getClass() == FrameLayout.class) extendTarget(root, bar);
             extendTarget(exact(root, "g5o", "android.widget.LinearLayout"), bar);
             View scroll = exact(root, "ihn", "com.dragon.read.widget.nestedrecycler.ParentNestedScrollView");
             extendTarget(scroll, bar);
             if (scroll != null) applySafetyToList(scroll, bar);
+            if ("KmpFanqieMineFragment".equals(tag) && root instanceof ViewGroup vg) {
+                for (int i = 0; i < vg.getChildCount(); i++) {
+                    View child = vg.getChildAt(i);
+                    String clsName = child.getClass().getName();
+                    if (clsName.endsWith("ComposeView") || clsName.endsWith("InfiniteFloatingContainer")) {
+                        extendTarget(child, bar);
+                    }
+                }
+            }
         } else if ("SeriesMallFragment".equals(tag)) {
 
             extendTarget(exact(root, "kmy", "com.dragon.read.component.shortvideo.impl.v2.SingleViewPager2Container"), bar);
@@ -2129,6 +2343,15 @@ final class GlassSurfaces {
     private final class StoreTopGlassView extends View {
         private final View root, source, appbar;
         private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final int[] pos = new int[2], src = new int[2];
+        private final android.graphics.PorterDuffXfermode dstIn =
+                new android.graphics.PorterDuffXfermode(android.graphics.PorterDuff.Mode.DST_IN);
+        private final float[] maskStops = new float[]{0f, 0.18f, 0.45f, 0.75f, 1f};
+        private final float[] topStops = new float[]{0f, 0.45f, 1f};
+        private final int[] maskColors = new int[]{0xFFFFFFFF, 0xE8FFFFFF, 0x9AFFFFFF, 0x35FFFFFF, 0x00FFFFFF};
+        private android.graphics.LinearGradient topGrad, maskGrad;
+        private int cachedH = -1, cachedRgb = Integer.MIN_VALUE, cachedNodeW = -1, cachedNodeH = -1;
+        private float cachedDensity = -1f;
         private RenderNode blurNode;
         StoreTopGlassView(View root, View source, View appbar) {
             super(root.getContext()); this.root = root; this.source = source; this.appbar = appbar;
@@ -2145,28 +2368,38 @@ final class GlassSurfaces {
             if (Build.VERSION.SDK_INT >= 31 && canvas.isHardwareAccelerated()) {
                 try {
                     float density = getResources().getDisplayMetrics().density;
+                    int nw = Math.max(1, Math.round(w * SCALE)), nh = Math.max(1, Math.round(h * SCALE));
                     if (blurNode == null) blurNode = new RenderNode("PulpStoreTop");
-                    blurNode.setPosition(0, 0, Math.max(1, Math.round(w * SCALE)), Math.max(1, Math.round(h * SCALE)));
-                    blurNode.setRenderEffect(RenderEffect.createBlurEffect(18f * density * SCALE,
-                            18f * density * SCALE, Shader.TileMode.CLAMP));
-                    int[] pos = new int[2], src = new int[2];
+                    if (cachedNodeW != nw || cachedNodeH != nh || cachedDensity != density) {
+                        blurNode.setPosition(0, 0, nw, nh);
+                        blurNode.setRenderEffect(RenderEffect.createBlurEffect(18f * density * SCALE,
+                                18f * density * SCALE, Shader.TileMode.CLAMP));
+                        cachedNodeW = nw; cachedNodeH = nh; cachedDensity = density;
+                    }
                     getLocationOnScreen(pos); source.getLocationOnScreen(src);
-                    RecordingCanvas rc = blurNode.beginRecording(Math.max(1, Math.round(w * SCALE)), Math.max(1, Math.round(h * SCALE)));
+                    RecordingCanvas rc = blurNode.beginRecording(nw, nh);
                     rc.scale(SCALE, SCALE); rc.translate(src[0] - pos[0], src[1] - pos[1]);
                     source.draw(rc); blurNode.endRecording();
                     int nodeSave = canvas.save(); canvas.scale(1f / SCALE, 1f / SCALE);
                     canvas.drawRenderNode(blurNode); canvas.restoreToCount(nodeSave);
                 } catch (Throwable ignored) { }
             }
-            paint.setShader(new android.graphics.LinearGradient(0, 0, 0, h,
-                    new int[]{rgb | 0x70000000, rgb | 0x28000000, rgb}, new float[]{0f, 0.45f, 1f}, Shader.TileMode.CLAMP));
+            updateGradients(h, rgb);
+            paint.setShader(topGrad);
             canvas.drawRect(0, 0, w, h, paint);
-            paint.setShader(new android.graphics.LinearGradient(0, 0, 0, h,
-                    new int[]{0xFFFFFFFF,0xE8FFFFFF,0x9AFFFFFF,0x35FFFFFF,0x00FFFFFF},new float[]{0f,0.18f,0.45f,0.75f,1f}, Shader.TileMode.CLAMP));
-            paint.setXfermode(new android.graphics.PorterDuffXfermode(android.graphics.PorterDuff.Mode.DST_IN));
+            paint.setShader(maskGrad);
+            paint.setXfermode(dstIn);
             canvas.drawRect(0, 0, w, h, paint); paint.setXfermode(null); paint.setShader(null);
             canvas.restoreToCount(compositing); canvas.restoreToCount(save);
             // Refreshes are driven by the scoped page watcher, not a self-sustaining draw loop.
+        }
+        private void updateGradients(int h, int rgb) {
+            if (cachedH == h && cachedRgb == rgb && topGrad != null && maskGrad != null) return;
+            topGrad = new android.graphics.LinearGradient(0, 0, 0, h,
+                    new int[]{rgb | 0x70000000, rgb | 0x28000000, rgb}, topStops, Shader.TileMode.CLAMP);
+            maskGrad = new android.graphics.LinearGradient(0, 0, 0, h,
+                    maskColors, maskStops, Shader.TileMode.CLAMP);
+            cachedH = h; cachedRgb = rgb;
         }
         private void excludeControls(Canvas canvas, View v, int depth) {
             if (v == null || depth > 15 || !v.isShown()) return;
@@ -2286,8 +2519,12 @@ final class GlassSurfaces {
 
     private boolean bottomReservation(int value, View bar) {
         float density = bar.getResources().getDisplayMetrics().density;
-        int height = bar.getHeight() > 0 ? bar.getHeight() : dp(48, density);
-        return value >= height - dp(8, density) && value <= height + dp(16, density);
+        int nativeH = dp(48, density);
+        int height = bar.getHeight() > 0 ? bar.getHeight() : nativeH;
+        // Host fragments reserve the native ~48dp bar height even when classic/icon mode expands the bar to 60dp.
+        int minH = Math.min(height, nativeH) - dp(8, density);
+        int maxH = Math.max(height, nativeH) + dp(16, density);
+        return value >= minH && value <= maxH;
     }
 
     private void extendTarget(View v, View bar) {
@@ -2357,7 +2594,7 @@ final class GlassSurfaces {
         View bar = tabTrack(view);
         android.widget.TextView selected = uniqueSelectedTitle(bar);
         if (selected != null) return "短剧".contentEquals(selected.getText());
-        int index = currentTab(view);
+        int index = BOTTOM.equals(view.getClass().getName()) ? selectedTab(view) : currentTab(view);
         if (bar instanceof ViewGroup && index >= 0) {
             ViewGroup tabs = (ViewGroup) bar;
             if (index < tabs.getChildCount()) {

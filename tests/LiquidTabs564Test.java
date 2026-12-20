@@ -30,7 +30,7 @@ public final class LiquidTabs564Test {
         for(int i=0;i<240;i++)activity.step(1f/120f,300f,.85f);
         check(activity.settled(),"release returns to quiet pill");
         String src=new String(HostBaselineEquivalenceTest.originalBytes("GlassSurfaces.java"), java.nio.charset.StandardCharsets.UTF_8);
-        String renderer=Files.readString(Path.of("src/io/github/mianxyz/fanqiecustomizer/LiquidGlassRenderer.java"));
+        String renderer=Files.readString(Path.of("src/io/github/mianxyz/fanqiecustomizer/LiquidGlassRenderer.kt"));
         int down=src.indexOf("if(action==0){state.downX");
         int move=src.indexOf("if(action==2){float dx",down);
         check(src.substring(down,move).contains("if(liquidStyle())animatePill(v,slotAt(v,e.getX()),false)"),"DOWN targets slot before MOVE");
@@ -49,7 +49,7 @@ public final class LiquidTabs564Test {
         check(agsl.contains("mix(fogColor, liquidColor, activity)")&&agsl.contains("fogRgb * fogAlpha"),"quiet pill is premultiplied fixed fog fading into sampled lens");
         check(agsl.contains("mix(1.0, activity, pill)"),"panel material stays fully liquid independently of activity");
         check(agsl.contains("* materialActivity")&&agsl.contains("direction * pill * activity"),"depth and directional highlight follow activity");
-        check(renderer.contains("boolean pill, boolean dragging)")&&renderer.contains("boolean pill, float activity, float direction)"),"old API and continuous overload coexist");
+        check(renderer.contains("pill: Boolean,\n        dragging: Boolean")&&renderer.contains("pill: Boolean,\n        activity: Float,\n        direction: Float"),"old API and continuous overload coexist");
         System.out.println("LiquidTabs564Test passed");
     }
     static void close(float actual,float expected,String message){check(Float.isFinite(actual)&&Math.abs(actual-expected)<.0001f,message);}

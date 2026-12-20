@@ -13,38 +13,25 @@ plugins {
 android {
     namespace = "io.github.mianxyz.fanqiecustomizer"
 
-    // material3 1.5.0-rc01 与 Compose 1.12.x 的 AAR 元数据要求 minCompileSdk=37。
+    // Compose 1.12.x requires compileSdk 37.
     compileSdk = 37
 
     defaultConfig {
         applicationId = "io.github.mianxyz.fanqiecustomizer"
         minSdk = 28
         targetSdk = 35
-        versionCode = 107
-        versionName = "6.1"
+        versionCode = 146
+        versionName = "6.2"
         testInstrumentationRunner = "io.github.mianxyz.fanqiecustomizer.ConfigBridgeInstrumentation"
     }
 
-    // 单一事实来源：Java Hook 树留在 ../src（build.ps1 也编译它）。
-    // 注意：内置 Kotlin 只支持通过 android.sourceSets 的 kotlin 集添加 Kotlin 目录。
+    // Hook 源码目录：Kotlin 位于 src/main/kotlin 与 ../src，保留历史基线校验的 Java 文件位于 ../src。
     sourceSets["main"].java.srcDirs("src/main/java", "../src")
-    sourceSets["main"].kotlin.srcDirs("src/main/kotlin")
+    sourceSets["main"].kotlin.srcDirs("src/main/kotlin", "../src")
     sourceSets["main"].res.srcDirs("src/main/res", "../res")
-    // LSPosed 元数据（module.prop / scope.list / java_init.list）与实际源码同源，
-    // build.ps1 也会手工塞进 APK；这里让 AGP 自动打包，两条链路产物一致。
+    // LSPosed 元数据（module.prop / scope.list / java_init.list）随 APK 自动打包。
     sourceSets["main"].resources.srcDirs("../resources")
 
-    // ─────────────────────────────────────────────────────────────
-    // Release 签名：密钥只从 local.properties 读取，绝不进仓库
-    //
-    // local.properties 已被 .gitignore 忽略，在其中提供四项：
-    //   pulp.storeFile=<绝对路径>\fanqie-dev.jks
-    //   pulp.storePassword=<密码>
-    //   pulp.keyAlias=fanqie-dev
-    //   pulp.keyPassword=<密码>
-    // 四项齐全才启用 release 签名；缺任一项时 release 保持未签名，
-    // assembleRelease 仍可产出未签名包，不会让构建失败。
-    // ─────────────────────────────────────────────────────────────
     val signingProps = Properties().apply {
         val file = rootProject.file("local.properties")
         if (file.isFile) file.inputStream().use { load(it) }
@@ -112,7 +99,7 @@ android {
     }
 
     lint {
-        abortOnError = false
+        abortOnError = true
     }
 }
 
@@ -127,7 +114,7 @@ kotlin {
 dependencies {
     // libxposed API 102 —— 运行时由框架提供，不打包进 APK。
     compileOnly(files("../libs/api-102.0.0.jar"))
-    // service + interface 垫片随 APK 一起 dex，与 build.ps1 的做法一致。
+    // service + interface 垫片随 APK 一起 dex。
     implementation(files("../libs/service-102.0.0.jar"))
     implementation(files("../libs/interface-102.0.0.jar"))
 
@@ -143,32 +130,14 @@ dependencies {
     implementation("androidx.compose.foundation:foundation")
     implementation("androidx.compose.animation:animation")
 
-    // Material 3 Expressive：LinearWavyProgressIndicator 从 1.5.0 起才有。
-    // BOM 2026.09.00 固定的是 1.4.0，因此在这里显式覆盖版本。
-    implementation("androidx.compose.material3:material3:1.5.0-rc01")
+    val miuixVersion = "0.9.4"
+    implementation("top.yukonga.miuix.kmp:miuix-ui:$miuixVersion")
+    implementation("top.yukonga.miuix.kmp:miuix-preference:$miuixVersion")
 
-    // 可选的液态玻璃（实时高斯模糊）。
-    implementation("dev.chrisbanes.haze:haze:2.1.0")
-    implementation("dev.chrisbanes.haze:haze-blur:2.1.0")
 
     debugImplementation("androidx.compose.ui:ui-tooling")
 }
 
-
-// ─────────────────────────────────────────────────────────────
-// 构建产物统一归档到 D:\FQMK\release
-//
-// 需求：模块 APK 之后都放在 D:\FQMK\release。
-// 做成 Gradle 任务而不是手动复制，是为了让「构建即归档」成为默认行为——
-// 忘记手动复制就会留下一堆版本不清的散落 APK，这个项目已经出现过多份
-// app-debug.apk 覆盖同名文件的情况。
-//
-// 归档两份：
-//   1. pulp-<versionName>-<versionCode>-<variant>.apk   带版本，历史可追溯
-//   2. pulp-latest-<variant>.apk                       固定名，方便脚本/链接引用
-// 同时写一份 build-info.txt 记录版本号、构建时间、APK 大小与 SHA-256，
-// 便于核对某个安装包究竟对应哪次构建。
-// ─────────────────────────────────────────────────────────────
 
 val releaseDir = rootProject.layout.projectDirectory.dir("../release").asFile
 
@@ -182,12 +151,16 @@ fun archiveApk(variant: String, apk: File) {
     apk.copyTo(versioned, overwrite = true)
     apk.copyTo(File(releaseDir, "pulp-latest-$variant.apk"), overwrite = true)
 
-    // 注意：Kotlin DSL 里 `java` 指向 JavaPluginExtension，
-    // 所以 `java.security.MessageDigest` 会报 Unresolved reference ——
-    // 必须像上面那样在文件顶部 import 后再用短名。
-    val sha = MessageDigest.getInstance("SHA-256")
-        .digest(versioned.readBytes())
-        .joinToString("") { "%02x".format(it) }
+    val digest = MessageDigest.getInstance("SHA-256")
+    versioned.inputStream().use { input ->
+        val buf = ByteArray(65536)
+        while (true) {
+            val n = input.read(buf)
+            if (n < 0) break
+            digest.update(buf, 0, n)
+        }
+    }
+    val sha = digest.digest().joinToString("") { "%02x".format(it) }
 
     File(releaseDir, "build-info.txt").writeText(
         buildString {

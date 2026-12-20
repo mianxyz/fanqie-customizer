@@ -30,7 +30,7 @@ public final class SettingsUi600Test {
             check(icons.contains("val " + name + ": ImageVector"), "icon exists: " + name);
             count++;
         }
-        check(count == 15, "all 15 reachable categories inspected: " + count);
+        check(count == 19, "all 19 reachable categories inspected: " + count);
         Matcher paths = Pattern.compile("categoryOutline\\(\"(\\w+)\", \"([^\"]+)\"\\)").matcher(icons);
         Set<String> shapes = new HashSet<>();
         int outlines = 0;
@@ -44,17 +44,31 @@ public final class SettingsUi600Test {
             && icons.contains("strokeLineCap = StrokeCap.Round") && icons.contains("strokeLineJoin = StrokeJoin.Round")
             && icons.contains("fill = null"), "consistent unfilled rounded outline style");
         String shell = source("settings/SettingsScreen.kt"), pages = source("settings/Pages.kt");
-        int owner = shell.indexOf("val tabListStates = listOf("), boundary = shell.indexOf("details.AnimatedContent(");
+        int owner = shell.indexOf("val tabListStates = listOf("), boundary = shell.indexOf("AnimatedContent(");
         check(owner >= 0 && owner < boundary, "overview states outside AnimatedContent");
-        String states = shell.substring(owner, shell.indexOf("val hazeState", owner));
+        String states = shell.substring(owner, shell.indexOf("val bars", owner));
         check(states.split("rememberLazyListState\\(\\)", -1).length - 1 == 4, "independent saved state for four tabs");
-        check(shell.contains("index, tabListStates[index], bridge"), "pass correct tab state");
-        String tab = shell.substring(shell.indexOf("private fun TabPageContent("));
-        check(tab.contains("listState: LazyListState") && tab.contains("state = listState") && !tab.contains("rememberLazyListState()"), "tab consumes external state");
-        String detail = pages.substring(pages.indexOf("fun FeatureDetailScreen("), pages.indexOf("// ─", pages.indexOf("fun FeatureDetailScreen(")));
+        check(shell.contains("state = tabListStates[index]"), "each overview consumes the corresponding external state");
+        String detail = pages.substring(pages.indexOf("fun FeatureDetailScreen("), pages.indexOf("private fun SliderRow("));
         check(detail.contains("LazyColumn(") && !detail.contains("tabListStates") && !detail.contains("state = listState"), "detail uses independent fresh default state");
-        check(shell.contains("closeDetail()") && shell.contains("onToggle, closeDetail)"), "system and top back share detail close");
+        check(shell.contains("BackHandler(detailId != null, onBack = closeDetail)") && shell.contains("IconButton(onClick = closeDetail)"), "system and top back share detail close");
+        String navigation = source("components/Navigation.kt");
+        String ui = shell + pages + navigation + spec + source("theme/Theme.kt");
+        for (String obsolete : List.of("模块毛玻璃", "模块外观", "GlassLevel", "dev.chrisbanes.haze"))
+            check(!ui.contains(obsolete), "module blur removed: " + obsolete);
+        check(navigation.contains("NavigationRailItem(") && navigation.contains("NavigationBarItem("), "both navigation layouts");
+        check(shell.contains("useRail = maxWidth > maxHeight && maxHeight >= 600.dp") &&
+            shell.contains("if (useRail) SideNavigation") && shell.contains("if (!useRail && category == null) BottomNavigation"),
+            "only tablet landscape uses a rail");
+        check(navigation.contains("expanded = false") && navigation.contains("minWidth = SideNavigationWidth") &&
+            navigation.contains("SideNavigationWidth = 76.dp"), "compact rail with labels below icons");
+        for (String symbol : List.of("ModuleIcon(", ".loadIcon(", "ic_launcher", "ic_module"))
+            check(!(navigation + pages + shell).contains(symbol), "launcher artwork must stay outside settings: " + symbol);
+        check(shell.contains("SideNavigation(") && shell.contains("BottomNavigation("), "both layouts reachable");
+        check(source("theme/Theme.kt").contains("MiuixTheme(colors =") && source("components/AppreciationDialog.kt").contains("WindowDialog("), "Miuix theme and dialogs");
+        for (String component : List.of("SwitchPreference", "ArrowPreference", "SliderPreference", "RadioButtonPreference", "TabRowWithContour"))
+            check(pages.contains(component + "("), "missing Miuix control: " + component);
         check(!shell.contains("scrollToItem(") && !shell.contains("animateScrollToItem("), "no forced overview reset");
-        System.out.println("SettingsUi600Test passed (15 unique icons, 8 unique outlines, retained overview/fresh detail source contracts)");
+        System.out.println("SettingsUi600Test passed (19 unique icons, 8 unique outlines, retained overview/fresh detail source contracts)");
     }
 }

@@ -20,6 +20,8 @@ public final class BottomNavigationRulesTest {
         check(BottomNavigationRules.animation(false,keys,true)&&BottomNavigationRules.animation(true,Set.of(),true),"animation behavior retained when hiding inactive");
         check(!BottomNavigationRules.animation(true,Set.of(),false),"native disabled animation is not enabled");
         check(BottomNavigationRules.animation(true,Set.of("unknown_setting"),true),"unrelated settings do not disable animation");
+        check(Arrays.equals(BottomNavigationRules.dockedPadding(12,18,24),new int[]{0,12,0,42}),"docked glass removes horizontal inset and preserves vertical and system padding");
+        check(Arrays.equals(BottomNavigationRules.dockedPadding(12,18,0),new int[]{0,12,0,18}),"docked glass preserves vertical padding without a system inset");
         String selected=StartupTabRules.choose(true,null,List.of("BookStore","MyProfile"),Set.of("BookStore","MyProfile"),"MyProfile");
         check("BookStore".equals(selected),"all-hidden native subset agrees with existing startup fallback");
         System.out.println("BottomNavigationRulesTest passed");

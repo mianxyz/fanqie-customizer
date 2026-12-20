@@ -59,7 +59,7 @@ data class PageSpec(
  * 功能页二级分类。
  *
  * 一级页只渲染分类入口（图标 + 标题 + 已开启数 / 总数 + 箭头），
- * 点进去才是开关列表。这样 61 个键不会平铺成一屏几十行。
+ * 点进去才是开关列表。
  */
 data class CategorySpec(
     val id: String,
@@ -96,11 +96,19 @@ object Catalog {
     }
 
     private val mineEntries = Rules.MINE_KEYS.mapIndexed { i, k ->
-        ToggleSpec(k, "隐藏" + Rules.MINE_LABELS[i], if (k == "mine_vip") "隐藏会员中心入口，保留我的书币。" else null)
+        val description = when (k) {
+            "mine_vip" -> "隐藏会员中心入口，保留我的书币。"
+            "mine_urge_update" -> "同时隐藏下方的「继续阅读」卡片。仅手机布局生效。"
+            "mine_shop" -> "只隐藏「我的」里的商城入口，书城的商城频道可单独设置。"
+            else -> null
+        }
+        val suffix = if (k.startsWith("phone_")) "（手机）" else ""
+        ToggleSpec(k, "隐藏" + Rules.MINE_LABELS[i] + suffix, description)
     }
 
     private val tabletEntries = TabletEntry.KEYS.mapIndexed { i, k ->
-        ToggleSpec(k, "隐藏" + TabletEntry.LABELS[i], null)
+        ToggleSpec(k, "隐藏" + TabletEntry.LABELS[i],
+            if (k == "pad_urge_update") "同时隐藏下方的「继续阅读」卡片。仅平板布局生效。" else null)
     }
 
     val dashboard = PageSpec(
@@ -129,12 +137,10 @@ object Catalog {
         ),
     )
 
-    // ───────────────────────── 功能：三大卡片 ─────────────────────────
-
     private val catNav = CategorySpec(
         id = "nav",
-        title = "底部导航",
-        blurb = "至少保留一个入口。",
+        title = "底部导航入口",
+        blurb = "选择书城、书架、我的等入口。至少保留一个。",
         icon = AppIcons.NavigationTabs,
         toggles = tabs,
     )
@@ -147,110 +153,78 @@ object Catalog {
         toggles = channels,
     )
 
-    private val catFloating = CategorySpec(
-        id = "floating",
-        title = "悬浮入口",
-        blurb = "浮窗与快捷入口。",
-        icon = AppIcons.PictureInPicture,
+    private val catMallLayout = CategorySpec(
+        id = "mall_layout",
+        title = "搜索与刷新",
+        blurb = "搜索栏、分类入口和下拉刷新确认。",
+        icon = AppIcons.LayoutTrim,
         toggles = listOf(
-            // 两个底栏样式互斥：开启一个会自动关闭另一个（见 SettingsActivity 的 onToggle）。
-            ToggleSpec(
-                "glass_bottom_bar_floating", "启用玻璃底栏",
-                "底栏脱离屏幕边缘成悬浮胶囊：左右留白、底部悬浮、大圆角玻璃。",
-            ),
-            ToggleSpec(
-                "glass_bottom_bar_docked", "玻璃底栏（贴底）",
-                "保持贴底全宽，仅替换为通透玻璃背景与顶部高光分割线。",
-            ),
-            ToggleSpec("glass_top_bar", "顶部栏毛玻璃渐变", "在顶栏上叠加一层渐变玻璃，内容从下方透出。"),
-            ToggleSpec("refresh_confirm", "下拉刷新确认", "下拉刷新时弹出确认框"),
             ToggleSpec("hide_search_bar", "隐藏搜索栏和分类", "折叠搜索栏与分类整行，让下方内容顶上去。"),
-            ToggleSpec("hide_welfare_float", "隐藏福利与任务浮图", null),
-            ToggleSpec("hide_post_float", "隐藏发帖快捷入口", null),
-            ToggleSpec("hide_drama_resume", "隐藏短剧继续播放浮窗", "仅隐藏自动续播浮窗。"),
-            ToggleSpec(
-                "glass_bottom_bar_swipe", "悬浮底栏滑动切换",
-                "在底栏上左右滑动即可切换 Tab，保留原有单击操作。",
-            ),
-            ToggleSpec(
-                "hide_widget_prompt", "禁止「添加桌面卡片」提示",
-                "拦掉番茄引导你把书城/书籍添加到桌面的弹窗与提示。",
-            ),
-        ),
-        sliders = listOf(
-            SliderSpec(
-                key = "glass_bar_alpha", title = "背景不透明度",
-                description = "越高越不透明，越低越通透。",
-                min = 10, max = 90, default = 55, unit = "%",
-                visibleWhen = null,
-            ),
-            SliderSpec(
-                key = "glass_bar_blur", title = "模糊强度",
-                description = "高斯模糊：0 关闭；悬浮/贴底 1 = 16dp、2 = 64dp；液态 1 = 1dp、2 = 2.5dp（Android 13+）。",
-                min = 0, max = 2, default = 1,
-                visibleWhen = null,
-            ),
-            SliderSpec(
-                key = "glass_bar_bounce", title = "液态滑块 Q 弹度",
-                description = "调节液态玻璃底栏滑块的弹性回弹与果冻形变幅度（默认 50%，仅液态玻璃生效）。",
-                min = 0, max = 100, default = 50, unit = "%",
-            ),
-            SliderSpec(
-                key = "glass_bar_width", title = "悬浮底栏长度",
-                description = "调节悬浮玻璃底栏占屏幕宽度的比例（默认 100%）。悬浮玻璃与液态玻璃均生效。",
-                min = 50, max = 100, default = 100, unit = "%",
-                visibleWhen = "glass_bottom_bar_floating",
-            ),
-            SliderSpec(
-                key = "glass_bar_corner", title = "悬浮圆角",
-                description = "0dp = 纯直角矩形，36dp = 全胶囊圆角。悬浮玻璃与液态玻璃均生效。",
-                min = 0, max = 36, default = 24, unit = "dp",
-                visibleWhen = "glass_bottom_bar_floating",
-            ),
-            SliderSpec(
-                key = "glass_bar_margin", title = "悬浮左右边距",
-                description = "悬浮玻璃与液态玻璃均生效。",
-                min = 0, max = 32, default = 12, unit = "dp",
-                visibleWhen = "glass_bottom_bar_floating",
-            ),
-            SliderSpec(
-                key = "glass_bar_bottom", title = "悬浮底部间距",
-                description = "悬浮玻璃与液态玻璃均生效。",
-                min = 0, max = 40, default = 16, unit = "dp",
-                visibleWhen = "glass_bottom_bar_floating",
-            ),
+            ToggleSpec("refresh_confirm", "下拉刷新确认", "下拉刷新时弹出确认框"),
         ),
     )
 
     private val catShelf = CategorySpec(
         id = "shelf",
-        title = "书架展示",
-        blurb = "书架页的展开行为与金币控件。",
+        title = "书架与下载",
+        blurb = "批量下载、导出电子书、展开书架和隐藏金币。",
         icon = AppIcons.MenuBook,
         toggles = listOf(
+            ToggleSpec("book_download", "书籍下载", "已适配的国内版和谷歌版可在书架多选后台下载，也可从正文顶部导出 TXT 或带插图的 EPUB。"),
             ToggleSpec("auto_expand_shelf", "自动展开全部", null),
             ToggleSpec("hide_coin", "隐藏金币控件", null),
+        ),
+    )
+
+    private val catBookId = CategorySpec(
+        id = "book_id",
+        title = "书籍编号与搜索",
+        blurb = "显示、复制或搜索书籍编号，管理工具入口。",
+        icon = AppIcons.Article,
+        toggles = listOf(
+            ToggleSpec("show_book_id", "显示书籍内部编号", "点击编号可复制。"),
+            ToggleSpec("book_id_search", "编号搜索直达", "搜索书籍编号直达详情。"),
+            ToggleSpec("in_app_entry", "在番茄设置中显示书籍编号工具", null),
+        ),
+    )
+
+    private val catBookData = CategorySpec(
+        id = "book_data",
+        title = "下架书籍与阅读数据",
+        blurb = "下架书籍访问和原始阅读计数。",
+        icon = AppIcons.CloudOff,
+        toggles = listOf(
+            ToggleSpec("force_open_removed", "尝试打开下架书籍", null),
+            ToggleSpec("raw_read_counts", "显示接口原始阅读计数", "显示接口原始值。"),
         ),
     )
 
     private val catReader = CategorySpec(
         id = "reader",
         title = "阅读界面",
-        blurb = "章末入口与听书快捷按钮。",
+        blurb = "章末入口和听书快捷按钮。",
         icon = AppIcons.ChromeReaderMode,
         toggles = listOf(
             ToggleSpec("hide_reader_video_entry", "隐藏章末免广告入口", null),
             ToggleSpec("hide_reader_audio", "隐藏快捷听书按钮"),
-            ToggleSpec("hide_status_bar", "常驻隐藏系统状态栏", "内容延伸到状态栏下方；需要时从顶部下滑仍可见。"),
-            ToggleSpec("unlimited_listen", "听书不中断（免广告）", "让听书额度判定恒为已授权，不再弹「看广告继续」。"),
+        ),
+    )
+
+    private val catListen = CategorySpec(
+        id = "listen",
+        title = "自动阅读与听书",
+        blurb = "自动阅读和听书时的广告设置。",
+        icon = AppIcons.Bolt,
+        toggles = listOf(
             ToggleSpec("unlimited_autoread", "自动阅读不中断（免广告）", "让自动阅读额度判定恒为已授权，不再中断。"),
+            ToggleSpec("unlimited_listen", "听书不中断（免广告）", "让听书额度判定恒为已授权，不再弹「看广告继续」。"),
         ),
     )
 
     private val catAds = CategorySpec(
         id = "ads",
         title = "广告与游戏",
-        blurb = "横幅、插屏、直播推广与章末小游戏。",
+        blurb = "开屏、横幅、直播推广与章末小游戏。",
         icon = AppIcons.Block,
         toggles = listOf(
             ToggleSpec("hide_splash_ad", "屏蔽启动开屏广告", "让宿主按「未命中投放」处理，启动流程照常。"),
@@ -261,14 +235,31 @@ object Catalog {
         ),
     )
 
-    private val catIncome = CategorySpec(
-        id = "income",
-        title = "收益与游戏",
-        blurb = "「我的」页面的收益卡片与游戏区域。",
-        icon = AppIcons.Savings,
+    private val catPrompts = CategorySpec(
+        id = "prompts",
+        title = "弹窗与通知",
+        blurb = "消息通知、优惠券、更新与桌面卡片提示。",
+        icon = AppIcons.GestureConfirm,
         toggles = listOf(
-            ToggleSpec("hide_income", "隐藏收益记录与收益卡片", "可能同时隐藏余额显示区域。"),
-            ToggleSpec("hide_frequent_games", "隐藏常玩游戏", null),
+            ToggleSpec("hide_push_prompt", "伪装已开启消息通知", "仅让番茄跳过通知引导，系统通知权限保持原样。"),
+            ToggleSpec("hide_coupon_popup", "隐藏电商惊喜券弹窗", "隐藏书城弹出的领券广告，不领取优惠券，也不授权抖音。"),
+            ToggleSpec("hide_update_popup", "关闭自动更新弹窗", null),
+            ToggleSpec(
+                "hide_widget_prompt", "伪装已开启创建卡片权限",
+                "跳过番茄的添加桌面卡片提示，不修改系统权限。手动添加卡片前请先关闭此项并重启番茄。",
+            ),
+        ),
+    )
+
+    private val catFloatEntries = CategorySpec(
+        id = "floating",
+        title = "浮窗与快捷入口",
+        blurb = "福利、发帖和短剧续播浮窗。",
+        icon = AppIcons.FloatingShortcut,
+        toggles = listOf(
+            ToggleSpec("hide_welfare_float", "隐藏福利与任务浮图", null),
+            ToggleSpec("hide_post_float", "隐藏发帖快捷入口", null),
+            ToggleSpec("hide_drama_resume", "隐藏短剧继续播放浮窗", "仅隐藏自动续播浮窗。"),
         ),
     )
 
@@ -288,15 +279,21 @@ object Catalog {
         toggles = tabletEntries,
     )
 
-    /**
-     * VIP 与实验功能。
-     * local_vip 原本放在「关于」页，这里迁入功能页——
-     * 它是一个会影响宿主行为的功能开关，不属于关于页的元信息。
-     */
+    private val catIncome = CategorySpec(
+        id = "income",
+        title = "收益与游戏",
+        blurb = "「我的」页面的收益卡片与游戏区域。",
+        icon = AppIcons.Savings,
+        toggles = listOf(
+            ToggleSpec("hide_income", "隐藏收益记录与收益卡片", "可能同时隐藏余额显示区域。"),
+            ToggleSpec("hide_frequent_games", "隐藏常玩游戏", null),
+        ),
+    )
+
     private val catVip = CategorySpec(
         id = "vip",
         title = "VIP 与实验功能",
-        blurb = "本地判断类 Hook，可选开启。",
+        blurb = "本地 VIP 判断。",
         icon = AppIcons.WorkspacePremium,
         toggles = listOf(
             ToggleSpec("local_vip", "本地 VIP 判断 Hook", "仅影响本地判断。"),
@@ -306,7 +303,7 @@ object Catalog {
     private val catGlobalGlass = CategorySpec(
         id = "global_glass",
         title = "全局玻璃",
-        blurb = "卡片文字区域与页面面板的玻璃外观。",
+        blurb = "控制番茄卡片、弹窗、书城和「我的」页面的玻璃效果。",
         icon = AppIcons.GlassLayers,
         toggles = listOf(
             ToggleSpec("glass_global_enabled", "启用全局玻璃", "为宿主页面的卡片与面板启用玻璃外观。"),
@@ -314,43 +311,126 @@ object Catalog {
             ToggleSpec("glass_global_panels", "搜索栏、卡片与弹窗分级玻璃", "搜索轻模糊、面板中模糊、刷新确认弹窗重模糊。", enabledWhen = "glass_global_enabled"),
             ToggleSpec("glass_global_store_liquid", "书城搜索与分类液态玻璃", "为书城顶部搜索框与分类按钮启用与底栏同款的液态玻璃效果（不影响推荐流）。", enabledWhen = "glass_global_enabled"),
             ToggleSpec("glass_global_mine_liquid", "我的页顶部组件液态玻璃", "为「我的」页顶部搜索框、九宫格与金币福利卡片启用与底栏同款的液态玻璃效果（不影响推荐流）。", enabledWhen = "glass_global_enabled"),
+        ),
+    )
+
+    private val catGlassNav = CategorySpec(
+        id = "glass_nav",
+        title = "底部导航栏",
+        blurb = "试调底栏样式、圆角和间距，预览滑块。",
+        icon = AppIcons.GlassDock,
+        toggles = listOf(
+            ToggleSpec(
+                "glass_bottom_bar_floating", "启用玻璃底栏",
+                "使用下方选择的样式（磨砂悬浮 / 贴底玻璃 / 液态玻璃 / 经典胶囊）。点「试调」可先看效果再保存。",
+            ),
+            ToggleSpec(
+                "glass_bottom_bar_swipe", "液态滑块与横向滑动切换",
+                "左右滑动切换页面，仍可点按切换。",
+                enabledWhen = "glass_bar_enabled",
+            ),
+            ToggleSpec(
+                "glass_bar_legacy_icons", "显示老版本官方图标",
+                "恢复 6.0.x 经典底栏官方图标（书城 / 短剧 / 赚钱 / 书架 / 我的），自动适配明暗与选中态。",
+            ),
+            ToggleSpec(
+                "glass_bar_icons_only", "仅显示底栏图标",
+                "隐藏底栏文字，仅保留居中的图标（需开启「显示老版本官方图标」）。",
+                enabledWhen = "glass_bar_legacy_icons",
+            ),
+        ),
+        sliders = listOf(
+            SliderSpec(key = "glass_bar_style", title = "底栏样式", min = 0, max = 3, default = 0, options = listOf("磨砂悬浮", "贴底玻璃", "液态玻璃", "经典胶囊")),
+            SliderSpec(
+                key = "glass_bar_alpha", title = "背景不透明度",
+                description = "越高越不透明，越低越通透。",
+                min = 10, max = 90, default = 55, unit = "%",
+                visibleWhen = null,
+            ),
+            SliderSpec(
+                key = "glass_bar_blur", title = "模糊强度",
+                description = "高斯模糊：0 关闭；磨砂悬浮/贴底 1 = 16dp、2 = 64dp；经典胶囊 1 = 10dp、2 = 24dp；液态 1 = 1dp、2 = 2.5dp（Android 13+）。",
+                min = 0, max = 2, default = 1,
+                visibleWhen = null,
+            ),
+            SliderSpec(
+                key = "glass_bar_bounce", title = "液态滑块 Q 弹度",
+                description = "调节液态玻璃底栏滑块的弹性回弹与果冻形变幅度（默认 50%，仅液态玻璃生效）。",
+                min = 0, max = 100, default = 50, unit = "%",
+            ),
+            SliderSpec(
+                key = "glass_bar_icon_size", title = "底栏图标大小",
+                description = "调节老版本官方图标显示尺寸（默认 22dp，仅开启「显示老版本官方图标」时生效）。",
+                min = 16, max = 32, default = 22, unit = "dp",
+            ),
+            SliderSpec(
+                key = "glass_bar_width", title = "悬浮底栏长度",
+                description = "调节悬浮底栏占屏幕宽度的比例（默认 100%）。磨砂悬浮、液态玻璃与经典胶囊均生效。",
+                min = 50, max = 100, default = 100, unit = "%",
+                visibleWhen = "glass_bottom_bar_floating",
+            ),
+            SliderSpec(
+                key = "glass_bar_corner", title = "悬浮圆角",
+                description = "0dp = 纯直角矩形，36dp = 全胶囊圆角。磨砂悬浮、液态玻璃与经典胶囊均生效。",
+                min = 0, max = 36, default = 24, unit = "dp",
+                visibleWhen = "glass_bottom_bar_floating",
+            ),
+            SliderSpec(
+                key = "glass_bar_margin", title = "悬浮左右边距",
+                description = "磨砂悬浮、液态玻璃与经典胶囊均生效。",
+                min = 0, max = 32, default = 12, unit = "dp",
+                visibleWhen = "glass_bottom_bar_floating",
+            ),
+            SliderSpec(
+                key = "glass_bar_bottom", title = "悬浮底部间距",
+                description = "磨砂悬浮、液态玻璃与经典胶囊均生效。",
+                min = 0, max = 40, default = 16, unit = "dp",
+                visibleWhen = "glass_bottom_bar_floating",
+            ),
+        ),
+    )
+
+    private val catTopVisual = CategorySpec(
+        id = "top_visual",
+        title = "顶栏与状态栏",
+        blurb = "顶部毛玻璃渐变和系统状态栏显示。",
+        icon = AppIcons.TopFade,
+        toggles = listOf(
+            ToggleSpec("glass_top_bar", "顶部栏毛玻璃渐变", "在顶栏上叠加一层渐变玻璃，内容从下方透出。"),
+            ToggleSpec("hide_status_bar", "常驻隐藏系统状态栏", "内容延伸到状态栏下方；需要时从顶部下滑仍可见。"),
+        ),
+    )
+
+    private val catRank = CategorySpec(
+        id = "rank",
+        title = "推荐榜外观",
+        blurb = "底图和边缘效果需开启全局玻璃。多列排版可单独设置。",
+        icon = AppIcons.ViewCarousel,
+        toggles = listOf(
             ToggleSpec("glass_global_rank_cover", "推荐榜底部模糊", "为推荐榜底部启用固定毛玻璃背景，自动适配日间与夜间。", enabledWhen = "glass_global_enabled"),
             ToggleSpec("glass_rank_edge_feather", "推荐榜边缘轻微羽化", "将推荐榜左右两侧边缘改为柔和透明羽化过渡，避免内容硬裁切（默认关闭）。", enabledWhen = "glass_global_enabled"),
             ToggleSpec("rank_equal_columns", "推荐榜多列均分铺满", "将推荐榜所有列强制均分铺满当前屏幕（适合平板宽屏；手机端建议关闭，保持默认每页 8 本横向滑动）。"),
         ),
     )
 
-    private val catGlassNav = CategorySpec(
-        id = "glass_nav", title = "底部导航栏", blurb = "玻璃底栏、形态、模糊与液态滑块。", icon = AppIcons.GlassDock,
-        toggles = catFloating.toggles.filter { it.key in setOf("glass_bottom_bar_floating", "glass_bottom_bar_docked", "glass_bottom_bar_swipe") }.map {
-            if (it.key == "glass_bottom_bar_swipe") it.copy(title = "液态滑块与横向滑动切换", enabledWhen = "glass_bar_enabled") else it
-        },
-        sliders = listOf(SliderSpec(key = "glass_bar_style", title = "底栏样式", min = 0, max = 2, default = 0, options = listOf("悬浮玻璃", "贴底玻璃", "液态玻璃"))) + catFloating.sliders,
-        note = "贴底旧开关保留用于旧配置兼容；新配置使用样式选择。",
-    )
-    private val catTopVisual = CategorySpec("top_visual", "顶部与页面视觉", "书城顶部滚动羽化。", AppIcons.TopFade, catFloating.toggles.filter { it.key == "glass_top_bar" })
-    private val catMallLayout = CategorySpec("mall_layout", "书城模块精简", "搜索整行与原有书城模块。", AppIcons.LayoutTrim, catFloating.toggles.filter { it.key in setOf("hide_search_bar", "hide_widget_prompt") })
-    private val catInteraction = CategorySpec("interaction", "交互与防误触", "刷新确认与续播浮窗。", AppIcons.GestureConfirm, catFloating.toggles.filter { it.key in setOf("refresh_confirm", "hide_drama_resume") })
-    private val catFloatEntries = catFloating.copy(id = "floating", title = "浮窗与快捷入口", blurb = "福利、任务与发帖浮窗。", icon = AppIcons.FloatingShortcut, toggles = catFloating.toggles.filter { it.key in setOf("hide_welfare_float", "hide_post_float") }, sliders = emptyList())
     val featureCards: List<CardSpec> = listOf(
-        CardSpec("界面美化 / 界面修改", listOf(catGlobalGlass, catGlassNav, catTopVisual, catNav, catShelf)),
-        CardSpec("书城布局与精简", listOf(catMallLayout, catChannels)),
-        CardSpec("交互与体验", listOf(catInteraction, catFloatEntries)),
-        CardSpec("阅读与净化", listOf(catReader, catAds)),
-        CardSpec("个人与扩展", listOf(catIncome, catMine, catTablet, catVip)),
+        CardSpec("书城与导航", listOf(catNav, catChannels, catMallLayout)),
+        CardSpec("书架与书籍", listOf(catShelf, catBookId, catBookData)),
+        CardSpec("阅读与听书", listOf(catReader, catListen)),
+        CardSpec("广告与弹窗", listOf(catAds, catPrompts, catFloatEntries)),
+        CardSpec("我的与账户", listOf(catMine, catTablet, catIncome, catVip)),
     )
 
-    /** 按 id 查分类，供二级详情页使用。 */
-    fun category(id: String): CategorySpec? =
-        featureCards.flatMap { it.categories }.firstOrNull { it.id == id }
+    val themeCards: List<CardSpec> = listOf(
+        CardSpec("番茄外观", listOf(catGlobalGlass, catGlassNav, catTopVisual, catRank)),
+    )
 
-    /** 功能页所有可配置布尔键（不包含 dashboard / theme 的键）。 */
-    val featureKeys: List<String> =
-        featureCards.flatMap { it.categories }.flatMap { it.toggles }.map { it.key }
+    /** 按 id 查分类，搜索和详情页共享同一份目录。 */
+    private val categories = (featureCards + themeCards).flatMap { it.categories }
+    fun category(id: String): CategorySpec? = categories.firstOrNull { it.id == id }
 
-    /** 功能页所有整型参数键（滑块）。 */
-    val featureIntKeys: List<String> =
-        featureCards.flatMap { it.categories }.flatMap { it.sliders }.map { it.key }
+    val customizationKeys = categories.flatMap { it.toggles }.map { it.key }
+    val featureIntKeys = categories.flatMap { it.sliders }.map { it.key }
 
     /**
      * 互斥组：开启其中任意一项，必须关闭同组其余项。
@@ -375,51 +455,19 @@ object Catalog {
         label = "主题",
         headline = "主题与外观",
         subhead = "",
-        groups = listOf(
-            GroupSpec(
-                title = "毛玻璃",
-                toggles = emptyList(),
-            ),
-            GroupSpec(
-                title = "书籍编号工具",
-                toggles = listOf(
-                    ToggleSpec("show_book_id", "显示书籍内部编号", "点击编号可复制。"),
-                    ToggleSpec("book_id_search", "编号搜索直达", "搜索书籍编号直达详情。"),
-                ),
-            ),
-            GroupSpec(
-                title = "下架书籍与计数",
-                toggles = listOf(
-                    ToggleSpec("force_open_removed", "尝试打开下架书籍", null),
-                    ToggleSpec("raw_read_counts", "显示接口原始阅读计数", "显示接口原始值。"),
-                ),
-            ),
-            GroupSpec(
-                title = "应用提示",
-                toggles = listOf(
-                    ToggleSpec("hide_update_popup", "关闭自动更新弹窗", null),
-                ),
-            ),
-        ),
+        groups = emptyList(),
     )
 
-    /** 关于页：local_vip 已迁出，这里只保留日志、书籍工具入口。 */
     val about = PageSpec(
         label = "关于",
         headline = "日志与关于",
         subhead = "",
         groups = listOf(
             GroupSpec(
-                title = "日志与配置",
+                title = "诊断日志",
                 toggles = listOf(
                     ToggleSpec("debug", "输出命中日志", null),
                     ToggleSpec("trace_ab", "记录实验配置名称", "需同时开启「输出命中日志」。"),
-                ),
-            ),
-            GroupSpec(
-                title = "书籍工具",
-                toggles = listOf(
-                    ToggleSpec("in_app_entry", "在番茄设置中显示书籍编号工具", null),
                 ),
             ),
         ),
@@ -430,7 +478,7 @@ object Catalog {
     /** 所有受管 key（含非布尔项）。用于「关闭全部定制」的精确复位。 */
     val allToggleKeys: List<String> = (
         pages.flatMap { it.groups }.flatMap { it.toggles }.map { it.key } +
-            featureKeys
+            customizationKeys
         ).distinct()
 }
 

@@ -11,6 +11,15 @@ import io.github.libxposed.api.XposedModule;
 final class StartupTabHooks {
     private static final String MAIN="com.dragon.read.pages.main.MainFragmentActivity";
     private static final String TYPE="com.dragon.read.rpc.model.BottomTabBarItemType";
+    private static final String EXTENDED_DISPATCH="(Lcom/dragon/read/rpc/model/BottomTabBarItemType;ZZLjava/lang/String;ZZ)V";
+
+    static Method dispatchMethod(Class<?> main, Class<?> type) throws NoSuchMethodException {
+        String name = HostSymbols.methodName(MAIN, "x2");
+        if (!HostSymbols.isBaseline() && HostSymbols.hasMethodMapping(MAIN, "x2", EXTENDED_DISPATCH)) {
+            return main.getDeclaredMethod(name, type, boolean.class, boolean.class, String.class, boolean.class, boolean.class);
+        }
+        return main.getDeclaredMethod(name, type, boolean.class, boolean.class, String.class, boolean.class);
+    }
     private final XposedModule module;
     private final FeatureHooks.Host host;
     private final ClassLoader loader;
@@ -26,6 +35,7 @@ final class StartupTabHooks {
         try {
             Class<?> main=HostSymbols.type(MAIN,loader),type=HostSymbols.type(TYPE,loader);
             Method create=main.getDeclaredMethod(HostSymbols.methodName(main,"onCreate"),Bundle.class);
+            Method dispatch=dispatchMethod(main,type);
             module.hook(create).intercept(chain->{
                 Activity activity=(Activity)chain.getThisObject();State state=null;
                 try {
@@ -43,7 +53,7 @@ final class StartupTabHooks {
                 if(state==null||!state.initializing||state.finished)return result;
                 try{return resolve(result);}catch(Throwable error){host.log("Startup tab resolution failed: "+PrivacyRules.errorType(error));return result;}
             });
-            module.hook(main.getDeclaredMethod(HostSymbols.methodName(main,"x2"),type,boolean.class,boolean.class,String.class,boolean.class)).intercept(chain->{
+            module.hook(dispatch).intercept(chain->{
                 Object[] args=chain.getArgs().toArray();State state=states.get((Activity)chain.getThisObject());
                 if(state!=null&&!state.finished){
                     if(Boolean.TRUE.equals(args[1]))state.finished=true; // A user click takes precedence over pending startup work.
@@ -59,7 +69,9 @@ final class StartupTabHooks {
                 return chain.proceed();
             });
             module.deoptimize(create);
-            module.deoptimize(main.getDeclaredMethod(HostSymbols.methodName(main,"w2"),type,boolean.class,boolean.class,String.class));
+            // 7.4.7.32 calls the six-argument dispatcher directly. The old forwarding method is gone.
+            if(dispatch.getParameterCount()==5)
+                module.deoptimize(main.getDeclaredMethod(HostSymbols.methodName(main,"w2"),type,boolean.class,boolean.class,String.class));
             host.log("Startup tab native hooks registered");
         }catch(Throwable error){host.log("Startup tab hooks unavailable: "+PrivacyRules.errorType(error));}
     }

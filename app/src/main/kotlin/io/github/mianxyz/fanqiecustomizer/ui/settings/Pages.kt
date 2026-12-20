@@ -1,343 +1,294 @@
 package io.github.mianxyz.fanqiecustomizer.ui.settings
 
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
-import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Slider
-import androidx.compose.material3.Text
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.layer.drawLayer
+import androidx.compose.ui.graphics.rememberGraphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import dev.chrisbanes.haze.HazeState
+import androidx.compose.ui.unit.sp
 import io.github.mianxyz.fanqiecustomizer.ConfigBridge
 import io.github.mianxyz.fanqiecustomizer.Rules
-import io.github.mianxyz.fanqiecustomizer.ui.components.ActionRow
-import io.github.mianxyz.fanqiecustomizer.ui.components.CategoryRow
-import io.github.mianxyz.fanqiecustomizer.ui.components.DashboardActions
-import io.github.mianxyz.fanqiecustomizer.ui.components.GroupCard
-import io.github.mianxyz.fanqiecustomizer.ui.components.PillSegmented
-import io.github.mianxyz.fanqiecustomizer.ui.components.PillTag
-import io.github.mianxyz.fanqiecustomizer.ui.components.RowDivider
-import io.github.mianxyz.fanqiecustomizer.ui.components.ScallopedStatusBadge
-import io.github.mianxyz.fanqiecustomizer.ui.components.SyncStatusBlock
-import io.github.mianxyz.fanqiecustomizer.ui.components.ToggleRow
 import io.github.mianxyz.fanqiecustomizer.ui.icons.AppIcons
-import io.github.mianxyz.fanqiecustomizer.ui.theme.GlassLevel
 import kotlin.math.roundToInt
+import top.yukonga.miuix.kmp.basic.*
+import top.yukonga.miuix.kmp.preference.*
+import top.yukonga.miuix.kmp.theme.MiuixTheme
 
-// ─────────────────────────── 仪表盘 ───────────────────────────
+@Composable
+private fun Section(title: String? = null, content: @Composable ColumnScope.() -> Unit) {
+    if (title != null) SmallTitle(title, insideMargin = PaddingValues(14.dp, 8.dp))
+    Card(
+        modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp),
+        content = content,
+    )
+}
+
+@Composable
+private fun LeadingIcon(icon: ImageVector, color: Color) {
+    Icon(icon, null, Modifier.size(34.dp).background(color, RoundedCornerShape(11.dp)).padding(6.dp), tint = Color.White)
+}
+
+@Composable
+private fun StatusCard(bridge: ConfigBridge, synced: Boolean, onClick: () -> Unit) {
+    val enabled = bridge.get("enabled")
+    val count = Catalog.customizationKeys.count(bridge::get)
+    val colors = when {
+        !enabled -> listOf(Color(0xff4b556b), Color(0xff76869d))
+        !synced -> listOf(Color(0xffad4d1c), Color(0xfff69551))
+        else -> listOf(Color(0xff245bd8), Color(0xff3985fb), Color(0xff55b7fb))
+    }
+    Card(
+        modifier = Modifier.fillMaxWidth().padding(bottom = 14.dp),
+        onClick = onClick, showIndication = true,
+    ) {
+        Column(Modifier.fillMaxWidth().background(Brush.linearGradient(colors)).padding(22.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(if (synced) AppIcons.CheckCircle else AppIcons.Sync, null, Modifier.size(24.dp), Color.White)
+                Spacer(Modifier.width(9.dp))
+                Text(if (synced) "配置已同步" else "配置未同步", color = Color.White,
+                    fontSize = 21.sp, fontWeight = FontWeight.SemiBold)
+                Spacer(Modifier.weight(1f))
+                Icon(AppIcons.ChevronRight, null, Modifier.size(22.dp), Color.White)
+            }
+            Spacer(Modifier.height(10.dp))
+            Text(if (enabled) "已开启 $count / ${Catalog.customizationKeys.size} 项功能" else "总开关已关闭",
+                color = Color.White, style = MiuixTheme.textStyles.body2)
+        }
+    }
+}
 
 fun LazyListScope.DashboardPage(
-    spec: PageSpec,
-    bridge: ConfigBridge,
-    glass: GlassLevel,
-    hazeState: HazeState,
-    synced: Boolean,
-    statusText: String,
-    launcherHidden: Boolean,
-    onLauncherHiddenChange: (Boolean) -> Unit,
-    onToggle: (String, Boolean) -> Unit,
-    onStartupTab: (String?) -> Unit,
-    onStatusClick: () -> Unit,
+    spec: PageSpec, bridge: ConfigBridge, synced: Boolean, launcherHidden: Boolean,
+    onLauncherHiddenChange: (Boolean) -> Unit, onToggle: (String, Boolean) -> Unit,
+    onStartupTab: (String?) -> Unit, onStatusClick: () -> Unit,
     onAppreciate: () -> Unit,
 ) {
     item {
-        val enabled = bridge.get("enabled")
-        val enabledCount = Catalog.featureKeys.count { bridge.get(it) }
-        val totalCount = Catalog.featureKeys.size
-        GroupCard(
-            title = "模块状态",
-            glassLevel = glass,
-            hazeState = hazeState,
-        ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                ScallopedStatusBadge(synced = synced, enabled = enabled, diameter = 104.dp)
-                Spacer(Modifier.width(18.dp))
-                Box(modifier = Modifier.weight(1f)) {
-                    SyncStatusBlock(
-                        synced = synced,
-                        enabled = enabled,
-                        statusText = statusText,
-                        modifier = Modifier.clickable(onClick = onStatusClick),
-                    )
-                }
-            }
-            Spacer(Modifier.height(14.dp))
-            RowDivider()
-            Spacer(Modifier.height(12.dp))
-            // 动态状态摘要，替代原先的设计说明文案。
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    text = "已启用 ",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                Text(
-                    text = "$enabledCount",
-                    style = MaterialTheme.typography.titleMedium,
-                    color = MaterialTheme.colorScheme.primary,
-                )
-                Text(
-                    text = " / $totalCount 项定制",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                Spacer(Modifier.weight(1f))
-                PillTag(
-                    text = if (enabled) "定制生效中" else "定制已停用",
-                    emphasized = enabled,
+        StatusCard(bridge, synced, onStatusClick)
+        Section {
+            SwitchPreference(
+                title = "总开关", checked = bridge.get("enabled"),
+                summary = "修改后请强行停止并重新打开番茄",
+                onCheckedChange = { onToggle("enabled", it) },
+                startAction = { LeadingIcon(AppIcons.Power, Color(0xff32b97a)) },
+            )
+            ArrowPreference(title = "赞赏", onClick = onAppreciate,
+                startAction = { LeadingIcon(AppIcons.Payments, Color(0xffff8051)) })
+        }
+    }
+    item {
+        Section(spec.groups[1].title) {
+            val current = bridge.startupTab()
+            (listOf("自动") + Rules.TAB_LABELS).forEachIndexed { index, label ->
+                val key = ConfigBridge.STARTUP_KEYS.getOrNull(index - 1)
+                val blocked = index > 0 && bridge.get(Rules.TAB_KEYS[index - 1])
+                RadioButtonPreference(
+                    title = label, selected = current == key, enabled = !blocked,
+                    onClick = if (blocked) null else ({ onStartupTab(key) }),
+                    radioButtonLocation = RadioButtonLocation.End,
+                    endActions = { if (blocked) Text("已隐藏", color = MiuixTheme.colorScheme.disabledOnSurface) },
                 )
             }
         }
     }
-
     item {
-        DashboardActions(
-            enabled = bridge.get("enabled"),
-            glassLevel = glass,
-            hazeState = hazeState,
-            onEnabledChange = { onToggle("enabled", it) },
-            onAppreciate = onAppreciate,
-        )
-        Spacer(Modifier.height(12.dp))
-    }
-
-    item {
-        val g = spec.groups[1]
-        GroupCard(
-            title = g.title,
-            description = g.description,
-            glassLevel = glass,
-            hazeState = hazeState,
-
-        ) {
-            StartupTabSelector(bridge = bridge, onStartupTab = onStartupTab)
-        }
-    }
-
-    item {
-        val g = spec.groups[2]
-        GroupCard(
-            title = g.title,
-            description = g.description,
-            glassLevel = glass,
-            hazeState = hazeState,
-        ) {
-            ToggleRow(
-                title = "隐藏桌面图标",
-                description = null,
-                checked = launcherHidden,
+        Section(spec.groups[2].title) {
+            SwitchPreference(
+                title = "隐藏桌面图标", checked = launcherHidden,
+                summary = "隐藏后仍可从 LSPosed 打开模块设置",
                 onCheckedChange = onLauncherHiddenChange,
             )
         }
     }
 }
 
-/**
- * 默认启动页选择器：单选，且被隐藏的入口不允许设为默认。
- */
-@Composable
-private fun StartupTabSelector(
-    bridge: ConfigBridge,
-    onStartupTab: (String?) -> Unit,
-) {
-    val current = bridge.startupTab()
-    val labels = listOf("自动") + Rules.TAB_LABELS.toList()
+private val groupColors = listOf(
+    Color(0xff4285fa), Color(0xff27b795), Color(0xfffa9545), Color(0xff9271ed), Color(0xffec6383),
+)
 
-    Column(modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
-        labels.forEachIndexed { index, label ->
-            val startKey = if (index == 0) null else ConfigBridge.STARTUP_KEYS[index - 1]
-            val tabKey = if (index == 0) null else Rules.TAB_KEYS[index - 1]
-            val blocked = tabKey != null && bridge.get(tabKey)
-            val selected = if (index == 0) current == null else current == startKey
-
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clickable(enabled = !blocked) { onStartupTab(startKey) }
-                    .padding(vertical = 11.dp, horizontal = 2.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    text = label,
-                    style = MaterialTheme.typography.bodyLarge,
-                    color = if (blocked) {
-                        MaterialTheme.colorScheme.onSurfaceVariant
-                    } else {
-                        MaterialTheme.colorScheme.onSurface
-                    },
-                    modifier = Modifier.weight(1f),
-                )
-                if (blocked) {
-                    PillTag("已隐藏")
-                } else if (selected) {
-                    PillTag("默认", emphasized = true)
-                }
-            }
-            if (index < labels.lastIndex) RowDivider()
-        }
+private fun CategorySpec.match(query: String, bridge: ConfigBridge): String? {
+    val q = query.trim()
+    if (q.isEmpty() || title.contains(q, true)) return blurb
+    when (q) {
+        "已开", "已开启", "开启" -> return toggles.firstOrNull { bridge.get(it.key) }?.title
+        "已关", "已关闭", "关闭" -> return toggles.firstOrNull { !bridge.get(it.key) }?.title
+        "已改", "已改动", "非默认" -> return toggles.firstOrNull { bridge.get(it.key) != Catalog.defaultOn(it.key) }?.title
+            ?: sliders.firstOrNull { bridge.getInt(it.key) != Rules.intDefault(it.key) }?.title
+        "默认" -> return toggles.firstOrNull { bridge.get(it.key) == Catalog.defaultOn(it.key) }?.title
     }
+    if (id == "rank" && "推荐榜底图".contains(q)) return "选择推荐榜底图"
+    return toggles.firstOrNull { it.title.contains(q, true) }?.title
+        ?: sliders.firstOrNull { it.title.contains(q, true) }?.title
+        ?: toggles.firstOrNull { it.description?.contains(q, true) == true }?.title
+        ?: blurb.takeIf { it.contains(q, true) }
 }
 
-// ─────────────────────────── 功能（一级：分类入口） ───────────────────────────
-
-/**
- * 一级功能页：只渲染分组卡片，卡片内是分类入口行，不出现任何 Switch。
- */
 fun LazyListScope.FeaturePage(
-    bridge: ConfigBridge,
-    glass: GlassLevel,
-    hazeState: HazeState,
-    onOpenCategory: (String) -> Unit,
+    bridge: ConfigBridge, query: String, onQuery: (String) -> Unit, onOpen: (String) -> Unit,
+    localPrefs: LocalPrefs? = null,
 ) {
-    Catalog.featureCards.forEach { card ->
-        item {
-            GroupCard(
-                title = card.title,
-                glassLevel = glass,
-                hazeState = hazeState,
-            ) {
-                card.categories.forEachIndexed { i, cat ->
-                    CategoryRow(
-                        icon = cat.icon,
-                        title = cat.title,
-                        blurb = cat.blurb,
-                        enabledCount = cat.toggles.count { bridge.get(it.key) },
-                        totalCount = cat.toggles.size,
-                        onClick = { onOpenCategory(cat.id) },
-                        showDivider = i < card.categories.lastIndex,
-                    )
+    item("filter") {
+        val focus = LocalFocusManager.current
+        var expanded by remember { mutableStateOf(false) }
+        Column(Modifier.fillMaxWidth().padding(bottom = 8.dp)) {
+            InputField(
+                query = query, onQueryChange = onQuery, label = "",
+                expanded = expanded, onExpandedChange = { expanded = it },
+                onSearch = {
+                    expanded = false; focus.clearFocus()
+                    localPrefs?.recordQuery(query)
+                },
+                modifier = Modifier.fillMaxWidth(),
+            )
+            val recent = localPrefs?.recentQueries.orEmpty()
+            if (query.isBlank() && recent.isNotEmpty()) {
+                Spacer(Modifier.height(6.dp))
+                PreviewChipRow(
+                    label = "最近",
+                    options = recent + "清空",
+                    selected = -1,
+                    onSelect = { idx ->
+                        if (idx == recent.size) localPrefs?.clearQueries()
+                        else onQuery(recent[idx])
+                    },
+                )
+            }
+        }
+    }
+    if (query.isBlank() && localPrefs != null && localPrefs.pinnedCategories.isNotEmpty()) {
+        val pinnedCats = localPrefs.pinnedCategories.mapNotNull(Catalog::category)
+        if (pinnedCats.isNotEmpty()) {
+            item("pinned_categories") {
+                Section("常用分类") {
+                    pinnedCats.forEach { cat ->
+                        val count = cat.toggles.count { bridge.get(it.key) }
+                        ArrowPreference(
+                            title = cat.title, summary = cat.blurb,
+                            startAction = { LeadingIcon(cat.icon, Color(0xff245bd8)) },
+                            endActions = {
+                                Text("$count / ${cat.toggles.size}", style = MiuixTheme.textStyles.body2,
+                                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
+                            },
+                            onClick = { onOpen(cat.id) },
+                        )
+                    }
                 }
             }
         }
     }
+    val cards = if (query.isBlank()) Catalog.featureCards else Catalog.featureCards + Catalog.themeCards
+    CategoryCards(cards, bridge, query.trim(), onOpen, localPrefs)
 }
 
-// ─────────────────────────── 功能（二级：分类详情） ───────────────────────────
+private fun LazyListScope.CategoryCards(
+    cards: List<CardSpec>, bridge: ConfigBridge, query: String, onOpen: (String) -> Unit,
+    localPrefs: LocalPrefs? = null,
+) {
+    var found = false
+    cards.forEachIndexed { index, group ->
+        val matches = group.categories.mapNotNull { cat ->
+            cat.match(query, bridge)?.let { cat to it }
+        }
+        if (matches.isNotEmpty()) {
+            found = true
+            item(group.title) {
+                Section(if (query.isNotEmpty() && group in Catalog.themeCards) "主题 · ${group.title}" else group.title) {
+                    matches.forEach { (cat, summary) ->
+                        val count = cat.toggles.count { bridge.get(it.key) }
+                        ArrowPreference(
+                            title = cat.title, summary = summary,
+                            startAction = { LeadingIcon(cat.icon, groupColors[index % groupColors.size]) },
+                            endActions = {
+                                Text("$count / ${cat.toggles.size}", style = MiuixTheme.textStyles.body2,
+                                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
+                            },
+                            onClick = {
+                                if (query.isNotBlank()) localPrefs?.recordQuery(query)
+                                onOpen(cat.id)
+                            },
+                        )
+                    }
+                }
+            }
+        }
+    }
+    if (!found) item {
+        BasicComponent(
+            title = "没有找到相关功能",
+            summary = "试试更短的关键词",
+        )
+    }
+}
 
-/**
- * 二级功能详情页：返回按钮 + 分类微衬线大标题 + 说明 + 开关列表 + note。
- */
+@Composable
+private fun Setting(
+    t: ToggleSpec, bridge: ConfigBridge, onToggle: (String, Boolean) -> Unit,
+    glassEnabled: Boolean = false,
+) {
+    val enabled = when {
+        t.enabledWhen == "glass_bar_enabled" -> glassEnabled
+        t.key == "hide_reader_live_popup" -> bridge.get("hide_reader_ads")
+        else -> t.enabledWhen?.let(bridge::get) ?: true
+    }
+    SwitchPreference(
+        title = t.title, summary = t.description,
+        checked = if (t.key == "glass_bottom_bar_floating") glassEnabled else bridge.get(t.key),
+        enabled = enabled, onCheckedChange = { onToggle(t.key, it) },
+    )
+}
+
+private val BULK_EXCLUDED_CATEGORIES = setOf("nav", "channels", "glass_nav")
+
 @Composable
 fun FeatureDetailScreen(
-    category: CategorySpec,
-    bridge: ConfigBridge,
-    glass: GlassLevel,
-    hazeState: HazeState,
+    category: CategorySpec, bridge: ConfigBridge, padding: PaddingValues,
     onToggle: (String, Boolean) -> Unit,
-    onBack: () -> Unit,
-    modifier: Modifier = Modifier,
+    onSetCategoryAll: (String, List<String>, Boolean) -> Unit = { _, _, _ -> },
+    localPrefs: LocalPrefs? = null,
 ) {
-    val enabledCount = category.toggles.count { bridge.get(it.key) }
-    // 只渲染当前可见的滑块：悬浮参数在贴底模式下没有意义，隐藏掉更清楚。
-    val visibleSliders = category.sliders
-    val glassEnabled = bridge.get("glass_bottom_bar_floating") || bridge.get("glass_bottom_bar_docked")
-    val floatingStyle = !bridge.get("glass_bottom_bar_docked") && bridge.getInt("glass_bar_style") != 1
-
-    LazyColumn(
-        modifier = modifier.fillMaxWidth(),
-        contentPadding = PaddingValues(
-            start = 18.dp,
-            end = 18.dp,
-            top = 8.dp,
-            bottom = 108.dp,
-        ),
-    ) {
-        item {
-            Column(modifier = Modifier.fillMaxWidth().padding(top = 14.dp, bottom = 16.dp)) {
-                Row(
-                    modifier = Modifier
-                        .clickable(onClick = onBack)
-                        .padding(vertical = 8.dp, horizontal = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Icon(
-                        imageVector = AppIcons.ArrowBack,
-                        contentDescription = "返回",
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.width(20.dp).height(20.dp),
-                    )
-                    Spacer(Modifier.width(8.dp))
-                    Text(
-                        text = "功能",
-                        style = MaterialTheme.typography.labelLarge,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-
-                Spacer(Modifier.height(12.dp))
-                Text(
-                    text = category.title,
-                    style = MaterialTheme.typography.displaySmall,
-                    color = MaterialTheme.colorScheme.onSurface,
-                )
-                Spacer(Modifier.height(8.dp))
-                Text(
-                    text = category.blurb,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                Spacer(Modifier.height(12.dp))
-                PillTag(
-                    text = "$enabledCount / ${category.toggles.size} 已开启",
-                    emphasized = enabledCount > 0,
-                )
-            }
-        }
-
-        item {
-            GroupCard(
-                title = category.title,
-                glassLevel = glass,
-                hazeState = hazeState,
-
-            ) {
-                category.toggles.forEachIndexed { i, t ->
-                    if (i > 0) RowDivider()
-                    ToggleRow(
-                        title = t.title,
-                        description = t.description,
-                        checked = bridge.get(t.key),
-                        enabled = if (t.enabledWhen == "glass_bar_enabled") glassEnabled else if (t.key == "hide_reader_live_popup") bridge.get("hide_reader_ads") else t.enabledWhen?.let { bridge.get(it) } ?: true,
-                        onCheckedChange = { onToggle(t.key, it) },
-                    )
-                    if (t.key == "glass_global_rank_cover") RankImageActions(enabled = bridge.get("glass_global_enabled"))
-                }
-            }
-        }
-
-        if (visibleSliders.isNotEmpty()) {
+    if (category.id == "glass_nav") {
+        BarSettings(category, bridge, padding, onToggle)
+        return
+    }
+    val allowBulk = category.id !in BULK_EXCLUDED_CATEGORIES &&
+        category.toggles.size >= 2 &&
+        category.toggles.none { it.enabledWhen != null || Catalog.mutexOf(it.key).isNotEmpty() }
+    val onCount = category.toggles.count { bridge.get(it.key) }
+    val allOn = onCount == category.toggles.size
+    val pinned = localPrefs?.isPinned(category.id) == true
+    val keys = remember(category.id) { category.toggles.map { it.key } }
+    LazyColumn(modifier = Modifier.fillMaxSize(), contentPadding = padding) {
+        item { ToggleGroup(category, bridge, onToggle) }
+        if (localPrefs != null || allowBulk) {
             item {
-                Spacer(Modifier.height(14.dp))
-                GroupCard(
-                    title = "底栏参数",
-                    glassLevel = glass,
-                    hazeState = hazeState,
-                ) {
-                    visibleSliders.forEachIndexed { i, s ->
-                        if (i > 0) RowDivider()
-                        SliderRow(
-                            spec = s,
-                            value = bridge.getInt(s.key),
-                            onChange = { bridge.setInt(s.key, it) },
-                            enabled = glassEnabled && (s.visibleWhen != "glass_bottom_bar_floating" || floatingStyle) && (s.key != "glass_bar_bounce" || (floatingStyle && bridge.getInt("glass_bar_style") == 2)),
+                Section {
+                    if (localPrefs != null) {
+                        ArrowPreference(
+                            title = if (pinned) "从「常用分类」取消置顶" else "置顶到「常用分类」",
+                            summary = if (pinned) "已在「功能」页顶部置顶显示" else "放到「功能」页顶部，方便日常快速打开",
+                            onClick = { localPrefs.togglePinned(category.id) },
+                        )
+                    }
+                    if (allowBulk) {
+                        SwitchPreference(
+                            title = "本分类全部开关",
+                            summary = "当前已开启 $onCount / ${category.toggles.size} 项，切换可一键全开或全关",
+                            checked = allOn,
+                            onCheckedChange = { enabled -> onSetCategoryAll(category.title, keys, enabled) },
                         )
                     }
                 }
@@ -346,224 +297,249 @@ fun FeatureDetailScreen(
     }
 }
 
-/**
- * 带数值气泡的滑块行。
- *
- * 拖动时用本地 state 立即反馈，松手才 commit 落盘并同步，
- * 避免每一帧都触发 SharedPreferences 提交与框架推送。
- */
+@Composable
+private fun ToggleGroup(
+    category: CategorySpec, bridge: ConfigBridge, onToggle: (String, Boolean) -> Unit,
+    glassEnabled: Boolean = false,
+) {
+    val count = category.toggles.count { bridge.get(it.key) }
+    val changed = category.toggles.count { bridge.get(it.key) != Catalog.defaultOn(it.key) }
+    val extra = if (changed > 0) " · 与默认不同 $changed 项" else ""
+    Section("${category.blurb}  已开启 $count / ${category.toggles.size}$extra") {
+        category.toggles.forEach { t ->
+            Setting(t, bridge, onToggle, glassEnabled)
+            if (t.key == "glass_global_rank_cover") RankImageActions(bridge.get("glass_global_enabled"))
+        }
+    }
+}
+
+private val BAR_PRESETS = listOf(
+    "通透" to mapOf("glass_bar_style" to 0, "glass_bar_alpha" to 42, "glass_bar_blur" to 1, "glass_bar_corner" to 28, "glass_bar_width" to 80, "glass_bar_margin" to 12, "glass_bar_bottom" to 16),
+    "磨砂" to mapOf("glass_bar_style" to 0, "glass_bar_alpha" to 65, "glass_bar_blur" to 2, "glass_bar_corner" to 24, "glass_bar_width" to 85, "glass_bar_margin" to 12, "glass_bar_bottom" to 14),
+    "贴底" to mapOf("glass_bar_style" to 1, "glass_bar_alpha" to 58, "glass_bar_blur" to 1, "glass_bar_corner" to 0, "glass_bar_width" to 100, "glass_bar_margin" to 0, "glass_bar_bottom" to 0),
+    "液态" to mapOf("glass_bar_style" to 2, "glass_bar_alpha" to 38, "glass_bar_blur" to 1, "glass_bar_bounce" to 60, "glass_bar_corner" to 32, "glass_bar_width" to 76, "glass_bar_margin" to 16, "glass_bar_bottom" to 16),
+    "经典" to mapOf("glass_bar_style" to 3, "glass_bar_alpha" to 82, "glass_bar_blur" to 1, "glass_bar_corner" to 28, "glass_bar_width" to 92, "glass_bar_margin" to 12, "glass_bar_bottom" to 14),
+)
+private val BAR_PRESET_LABELS = BAR_PRESETS.map { it.first }
+private val PILL_PROTO_LABELS = listOf("A 浅蓝灰", "B 雾白立体", "C 冰蓝对比")
+
+@Composable
+private fun BarSettings(
+    category: CategorySpec, bridge: ConfigBridge, padding: PaddingValues,
+    onToggle: (String, Boolean) -> Unit,
+) {
+    val context = LocalContext.current
+    val legacyDocked = bridge.get("glass_bottom_bar_docked")
+    val glassEnabled = bridge.get("glass_bottom_bar_floating") || legacyDocked
+    // A non-null draft is private to this screen. Never publish intermediate values.
+    var draft by rememberSaveable { mutableStateOf<Map<String, Int>?>(null) }
+    val editing = draft != null
+    var dragging by remember(editing) { mutableStateOf<Pair<String, Int>?>(null) }
+    fun value(key: String) = draft?.get(key)
+        ?: if (key == "glass_bar_style" && legacyDocked) 1 else bridge.getInt(key)
+    val style = value("glass_bar_style")
+    val floatingStyle = style != 1
+    fun message(text: String) = android.widget.Toast.makeText(context, text, android.widget.Toast.LENGTH_SHORT).show()
+    fun change(key: String, next: Int): Boolean {
+        dragging = null
+        val current = draft
+        if (current != null) {
+            draft = current + (key to next)
+            return true
+        }
+        return bridge.setInt(key, next).also { if (!it) message("保存失败，请重试") }
+    }
+    val activePreset = if (editing) BAR_PRESETS.indexOfFirst { (_, map) -> map.all { (k, v) -> value(k) == v } } else -1
+    var pillProto by rememberSaveable { mutableIntStateOf(0) } // 0=A 浅蓝灰 1=B 雾白立体 2=C 冰蓝对比
+    val legacyIcons = bridge.get("glass_bar_legacy_icons")
+    val iconsOnly = legacyIcons && bridge.get("glass_bar_icons_only")
+    val liquidPreview = style == 2 && android.os.Build.VERSION.SDK_INT >= 33
+    val changedCount = draft?.count { (k, v) ->
+        val saved = if (k == "glass_bar_style" && legacyDocked) 1 else bridge.getInt(k)
+        v != saved
+    } ?: 0
+    val iconSizePreview = dragging?.takeIf { it.first == "glass_bar_icon_size" }?.second ?: value("glass_bar_icon_size")
+    val contentLayer = rememberGraphicsLayer()
+    val slotHeight = if (style == 3 || (legacyIcons && !iconsOnly)) maxOf(76, iconSizePreview + 54).dp else if (iconsOnly) maxOf(66, iconSizePreview + 42).dp else 62.dp
+    Column(Modifier.fillMaxSize().padding(padding)) {
+        if (glassEnabled) {
+            BarPreviewHeader(
+                style = style, editing = editing, changedCount = changedCount,
+                onStart = { draft = emptyMap() },
+                onDefaults = {
+                    dragging = null
+                    draft = category.sliders.associate { it.key to Rules.intDefault(it.key) }
+                },
+                onCancel = { draft = null },
+                onApply = {
+                    val pending = draft
+                    if (pending != null && bridge.setInts(pending)) {
+                        draft = null
+                        message("底栏参数已保存")
+                    } else message("保存失败，试调内容已保留")
+                },
+            )
+        }
+        Box(Modifier.fillMaxWidth().weight(1f)) {
+            key(editing) {
+                val listModifier = if (glassEnabled) {
+                    Modifier.fillMaxSize().drawWithContent {
+                        contentLayer.record { this@drawWithContent.drawContent() }
+                        drawLayer(contentLayer)
+                    }
+                } else {
+                    Modifier.fillMaxSize()
+                }
+                LazyColumn(
+                    listModifier,
+                    contentPadding = PaddingValues(top = if (glassEnabled) slotHeight + 6.dp else 0.dp, bottom = 16.dp),
+                ) {
+                    if (editing && glassEnabled) {
+                        item {
+                            PreviewChipRow("预设", BAR_PRESET_LABELS, activePreset) { idx ->
+                                dragging = null
+                                draft = (draft ?: emptyMap()) + BAR_PRESETS[idx].second
+                            }
+                            if (!liquidPreview && style != 3) {
+                                PreviewChipRow("滑块", PILL_PROTO_LABELS, pillProto) { pillProto = it }
+                            }
+                        }
+                    }
+                    if (!editing) item { ToggleGroup(category, bridge, onToggle, glassEnabled) }
+                    item {
+                        Section(if (editing) "点按或左右拖动上方底栏。点「应用」才会保存，离开本页将放弃修改。" else "底栏参数") {
+                            category.sliders.forEach { s ->
+                                SliderRow(
+                                    spec = s, value = value(s.key),
+                                    onPreview = { dragging = s.key to it },
+                                    onChange = { change(s.key, it) },
+                                    enabled = if (s.key == "glass_bar_icon_size") legacyIcons
+                                        else glassEnabled && (s.visibleWhen != "glass_bottom_bar_floating" || floatingStyle) &&
+                                            (s.key != "glass_bar_bounce" || style == 2),
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+            if (glassEnabled) {
+                LiveBarOverlay(
+                    bridge = bridge, style = style,
+                    value = { key -> dragging?.takeIf { it.first == key }?.second ?: value(key) },
+                    contentLayer = contentLayer, slotHeight = slotHeight, pillProto = pillProto,
+                    modifier = Modifier.align(Alignment.TopCenter),
+                    legacyIcons = legacyIcons, iconsOnly = iconsOnly, iconSizeDp = iconSizePreview,
+                )
+            }
+        }
+    }
+}
+
 @Composable
 private fun SliderRow(
-    spec: SliderSpec,
-    value: Int,
-    onChange: (Int) -> Unit,
-    enabled: Boolean = true,
+    spec: SliderSpec, value: Int, onPreview: (Int) -> Unit, onChange: (Int) -> Boolean, enabled: Boolean,
 ) {
-    var local by remember(value) { mutableFloatStateOf(value.toFloat()) }
-    val shown = local.roundToInt()
-    Column(Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(
-                text = spec.title,
-                style = MaterialTheme.typography.bodyLarge,
-                color = MaterialTheme.colorScheme.onSurface,
-                modifier = Modifier.weight(1f),
-            )
-            Text(
-                text = spec.options.getOrNull(shown) ?: "$shown${spec.unit}",
-                style = MaterialTheme.typography.labelLarge,
-                color = MaterialTheme.colorScheme.primary,
-            )
-        }
-        if (spec.description != null) {
-            Text(
-                text = spec.description,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
-        if (spec.options.isNotEmpty()) {
-            Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                spec.options.forEachIndexed { index, label ->
-                    androidx.compose.material3.FilterChip(selected = value == index, onClick = { onChange(index) }, enabled = enabled, label = { Text(label) }, modifier = Modifier.weight(1f))
-                }
+    if (spec.options.isNotEmpty()) {
+        BasicComponent(title = spec.title, enabled = enabled, bottomAction = {
+            if (enabled) {
+                TabRowWithContour(spec.options, value.coerceIn(spec.options.indices), { onChange(it) })
+            } else {
+                Text(spec.options[value.coerceIn(spec.options.indices)], color = MiuixTheme.colorScheme.disabledOnSurface)
             }
-        } else Slider(
-            enabled = enabled,
-            value = local,
-            onValueChange = { local = it },
-            onValueChangeFinished = { onChange(local.roundToInt()) },
-            valueRange = spec.min.toFloat()..spec.max.toFloat(),
-            steps = (spec.max - spec.min - 1).coerceAtLeast(0),
-            modifier = Modifier.fillMaxWidth(),
-        )
+        })
+        return
     }
+    // 拖动时只更新显示，松手才写入配置并同步。
+    var local by remember(spec.key, value, enabled) { mutableFloatStateOf(value.coerceIn(spec.min, spec.max).toFloat()) }
+    SliderPreference(
+        title = spec.title, summary = spec.description, valueText = "${local.roundToInt()}${spec.unit}",
+        enabled = enabled, value = local, onValueChange = { local = it; onPreview(it.roundToInt()) },
+        onValueChangeFinished = { if (!onChange(local.roundToInt())) local = value.toFloat() },
+        valueRange = spec.min.toFloat()..spec.max.toFloat(),
+        steps = (spec.max - spec.min - 1).coerceAtLeast(0),
+    )
 }
 
-// ─────────────────────────── 主题 ───────────────────────────
-
-fun LazyListScope.ThemePage(
-    spec: PageSpec,
-    bridge: ConfigBridge,
-    glass: GlassLevel,
-    hazeState: HazeState,
-    onToggle: (String, Boolean) -> Unit,
-    onGlassChange: (GlassLevel) -> Unit,
+private fun LazyListScope.groups(
+    groups: List<GroupSpec>, bridge: ConfigBridge, onToggle: (String, Boolean) -> Unit,
 ) {
-    item {
-        val g = spec.groups[0]
-        GroupCard(
-            title = g.title,
-            description = g.description,
-            glassLevel = glass,
-            hazeState = hazeState,
-
-        ) {
-            PillSegmented(
-                options = GlassLevel.entries.map { it.label },
-                selectedIndex = glass.ordinal,
-                onSelect = { onGlassChange(GlassLevel.entries[it]) },
-                modifier = Modifier.padding(vertical = 8.dp),
-            )
-
-        }
-    }
-
-    spec.groups.drop(1).forEach { group ->
+    groups.forEach { group ->
         item {
-            GroupCard(
-                title = group.title,
-                description = group.description,
-                glassLevel = glass,
-                hazeState = hazeState,
-
-            ) {
-                group.toggles.forEachIndexed { i, t ->
-                    if (i > 0) RowDivider()
-                    ToggleRow(
-                        title = t.title,
-                        description = t.description,
-                        checked = bridge.get(t.key),
-                        onCheckedChange = { onToggle(t.key, it) },
-                    )
-                }
-            }
+            Section(group.title) { group.toggles.forEach { Setting(it, bridge, onToggle) } }
         }
     }
 }
 
-// ─────────────────────────── 关于 ───────────────────────────
-
-/**
- * 读取真实安装版本。
- *
- * 不用 ActivityThread.currentApplication()：那是隐藏 API，
- * 在部分 ROM 上会抛 NoSuchMethodError。改为从调用方传入 Context。
- */
-private fun versionLabel(context: android.content.Context): String = try {
-    val info = context.packageManager.getPackageInfo(context.packageName, 0)
-    info.versionName + " (" + info.longVersionCode + ")"
-} catch (e: Throwable) {
-    "未知"
+fun LazyListScope.ThemePage(bridge: ConfigBridge, onOpen: (String) -> Unit) {
+    CategoryCards(Catalog.themeCards, bridge, "", onOpen)
 }
 
 fun LazyListScope.AboutPage(
-    spec: PageSpec,
-    bridge: ConfigBridge,
-    glass: GlassLevel,
-    hazeState: HazeState,
-    onToggle: (String, Boolean) -> Unit,
-    onOpenTarget: () -> Unit,
-    onLogGuide: () -> Unit,
-    onResetAll: () -> Unit,
-    onStatusClick: () -> Unit,
-    onControlCatalog: () -> Unit,
+    spec: PageSpec, bridge: ConfigBridge, onToggle: (String, Boolean) -> Unit,
+    onOpenTarget: () -> Unit, onLogGuide: () -> Unit, onResetAll: () -> Unit,
+    onStatusClick: () -> Unit, onControlCatalog: () -> Unit,
+    hostSummary: String = "", onExportBackup: () -> Unit = {}, onImportBackup: () -> Unit = {},
+    onViewChanges: () -> Unit = {}, onCopyBackup: () -> Unit = {},
+    onHealthCheck: () -> Unit = {},
+    localPrefs: LocalPrefs? = null, onThemeMode: () -> Unit = {},
+    onOpenGithub: () -> Unit = {},
 ) {
     item {
-        // LocalContext 只能在 composable 作用域里取，所以放在 item 内部。
-        val context = androidx.compose.ui.platform.LocalContext.current
-        val label = "当前版本 " + versionLabel(context)
-        GroupCard(
-            title = "版本信息",
-            glassLevel = glass,
-            hazeState = hazeState,
-        ) {
-            // 显示真实版本号：确认是否装上了新包，避免「功能没出现」被误判成代码问题。
-            ActionRow(
-                icon = AppIcons.Info,
-                label = label,
-                onClick = {},
+        val context = LocalContext.current
+        val version = remember(context) {
+            try {
+                val info = context.packageManager.getPackageInfo(context.packageName, 0)
+                "${info.versionName ?: "未知"} (${info.longVersionCode})"
+            } catch (_: Throwable) {
+                "未知"
+            }
+        }
+        val summary = if (hostSummary.isNotBlank()) "当前版本 $version\n$hostSummary" else "当前版本 $version"
+        Section {
+            BasicComponent(title = "Pulp", summary = summary)
+            ArrowPreference(title = "配置同步", onClick = onStatusClick)
+            ArrowPreference(title = "查看番茄版本与控件清单", onClick = onControlCatalog)
+            ArrowPreference(title = "模块健康自检", summary = "检查宿主适配、同步状态、防误关与命中统计", onClick = onHealthCheck)
+            ArrowPreference(
+                title = "项目 GitHub",
+                summary = "github.com/mianxyz/fanqie-customizer",
+                onClick = onOpenGithub,
             )
         }
     }
-
-    item {
-        GroupCard(
-            title = "配置同步",
-            glassLevel = glass,
-            hazeState = hazeState,
-        ) {
-            ActionRow(
-                icon = AppIcons.RestartAlt,
-                label = "查看同步状态 / 重新同步",
-                onClick = onStatusClick,
-            )
-        }
-    }
-
-    spec.groups.forEach { group ->
+    if (localPrefs != null) {
         item {
-            GroupCard(
-                title = group.title,
-                description = group.description,
-                glassLevel = glass,
-                hazeState = hazeState,
-
-            ) {
-                group.toggles.forEachIndexed { i, t ->
-                    if (i > 0) RowDivider()
-                    ToggleRow(
-                        title = t.title,
-                        description = t.description,
-                        checked = bridge.get(t.key),
-                        onCheckedChange = { onToggle(t.key, it) },
-                    )
-                }
+            Section("界面偏好") {
+                ArrowPreference(
+                    title = "模块界面主题",
+                    summary = "当前：${LocalPrefs.themeModeLabel(localPrefs.themeMode)}（不影响番茄）",
+                    onClick = onThemeMode,
+                )
             }
         }
     }
-
     item {
-        GroupCard(
-            title = "操作",
-            glassLevel = glass,
-            hazeState = hazeState,
-        ) {
-            ActionRow(
-                icon = AppIcons.OpenInNew,
-                label = "打开番茄免费小说",
-                onClick = onOpenTarget,
+        val changedCount = bridge.changedTotal()
+        Section("配置备份") {
+            ArrowPreference(
+                title = "查看改动摘要",
+                summary = if (changedCount > 0) "当前有 $changedCount 项与默认不同" else "当前全部为默认设置",
+                onClick = onViewChanges,
             )
-            RowDivider()
-            ActionRow(
-                icon = AppIcons.Layers,
-                label = "已识别控件清单",
-                onClick = onControlCatalog,
-            )
-            RowDivider()
-            ActionRow(
-                icon = AppIcons.Article,
-                label = "采集命中日志的步骤",
-                onClick = onLogGuide,
-            )
-            RowDivider()
-            ActionRow(
-                icon = AppIcons.RestartAlt,
-                label = "关闭全部定制",
-                onClick = onResetAll,
-            )
+            ArrowPreference(title = "导出配置备份", summary = "保存为 JSON 文件，换机或重装可直接恢复", onClick = onExportBackup)
+            ArrowPreference(title = "复制配置备份（JSON）", summary = "一键复制到剪贴板（仅写入，不读取）", onClick = onCopyBackup)
+            ArrowPreference(title = "导入配置备份", summary = "校验合法项与数值范围后先预览再写入", onClick = onImportBackup)
         }
     }
-
-
+    groups(spec.groups, bridge, onToggle)
+    item {
+        Section("操作") {
+            ArrowPreference(title = "打开番茄免费小说", onClick = onOpenTarget)
+            ArrowPreference(title = "采集命中日志的步骤", onClick = onLogGuide)
+        }
+        Section {
+            ArrowPreference(title = "关闭全部定制", onClick = onResetAll,
+                titleColor = BasicComponentDefaults.titleColor(color = MiuixTheme.colorScheme.error))
+        }
+    }
 }

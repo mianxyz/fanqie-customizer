@@ -53,7 +53,7 @@ final class FeatureHooks {
 
     String countFor(String id){return counts.get(id);}
     private boolean any(String[] keys){for(String key:keys)if(host.on(key))return true;return false;}
-    private String menuKey(String title,String type){String key=Rules.mineKey(title,type);return key!=null?key:TabletRules.key(host.tabletLayout(),title,type);}
+    private String menuKey(String title,String type){return Rules.menuKey(host.tabletLayout(),title,type);}
     private void guarded(String operation,Runnable work){try{work.run();}catch(Throwable error){host.log(operation+": "+error.getClass().getSimpleName());}}
     private Class<?> cls(String name)throws ClassNotFoundException{return HostSymbols.type(name,loader);}
     private void deserialize(String name,Action action){guarded("model "+name,()->{

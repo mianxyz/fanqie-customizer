@@ -2,7 +2,6 @@ package io.github.mianxyz.fanqiecustomizer
 
 import android.app.Activity
 import android.app.Instrumentation
-import android.content.Context
 import android.content.Intent
 import android.os.Bundle
 import android.os.Handler
@@ -54,9 +53,6 @@ class NavigationFrameProbe(
     }
 
     fun run() {
-        val prefs = runner.targetContext.getSharedPreferences("settings", Context.MODE_PRIVATE)
-        val hadGlass = prefs.contains("glass_level")
-        val glass = prefs.all["glass_level"]
         var activity: Activity? = null
         var failed: Throwable? = null
         thread.start()
@@ -68,9 +64,9 @@ class NavigationFrameProbe(
             json.put("tiers", tiers)
             json.put("referenceProbe", referenceProbe)
             json.put("dragProbe", dragProbe)
-            for (tier in if (referenceProbe) listOf(0) else listOf(2, 1)) {
+            run {
+                val tier = 0 // 保留既有报告格式，模块只使用不透明界面。
                 cachedNavBounds.clear()
-                runner.runOnMainSync { check(prefs.edit().putInt("glass_level", tier).commit()) }
                 activity = runner.startActivitySync(Intent(runner.targetContext, SettingsActivity::class.java)
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
                 if (referenceProbe) runner.runOnMainSync { installReference(activity!!) }
@@ -85,7 +81,7 @@ class NavigationFrameProbe(
                 val tree = checkNotNull(runner.uiAutomation.rootInActiveWindow)
                 cachedNavBounds.clear()
                 for (label in listOf("仪表盘", "功能", "主题", "关于")) {
-                    val node = checkNotNull(search(tree) { it.contentDescription?.toString() == label })
+                    val node = checkNotNull(search(tree) { it.contentDescription?.toString() == label || it.text?.toString() == label })
                     cachedNavBounds[label] = android.graphics.Rect().also(node::getBoundsInScreen)
                 }
                 if (dragProbe) {
@@ -94,7 +90,7 @@ class NavigationFrameProbe(
                         for (tab in listOf("主题", "关于", "功能")) {
                             drag(previous, tab)
                             SystemClock.sleep(850)
-                            assertVisible(when(tab) { "主题" -> "液态玻璃"; "关于" -> "日志与关于"; else -> "界面精简" })
+                            assertVisible(when(tab) { "主题" -> "主题与外观"; "关于" -> "日志与关于"; else -> "功能开关" })
                             previous = tab
                         }
                     }
@@ -136,7 +132,7 @@ class NavigationFrameProbe(
                             .put("presentedNanos", JSONArray(stamps)).put("statsAvailable", cleared && stats != null)
                             .put("sampleStartedNanos",before).put("inputUpNanos",inputUpNanos)
                             .put("sampleEndedNanos",System.nanoTime()))
-                        assertVisible(when(tab) { "主题" -> "液态玻璃"; "关于" -> "日志与关于"; else -> "界面精简" })
+                        assertVisible(when(tab) { "主题" -> "主题与外观"; "关于" -> "日志与关于"; else -> "功能开关" })
                     }
                 }
                 val latch = CountDownLatch(1)
@@ -144,7 +140,7 @@ class NavigationFrameProbe(
                 check(latch.await(5, TimeUnit.SECONDS))
                 val captured = synchronized(samples) { collecting = false; samples.toList() }
                 stopTrace()
-                assertVisible("界面精简")
+                assertVisible("功能开关")
                 check(captured.size > 100) { "Too few native frame samples: "+captured.size }
                 val raw = JSONArray()
                 captured.forEach { s -> raw.put(JSONObject().put("intended", s.intended).put("total",s.total)
@@ -163,16 +159,6 @@ class NavigationFrameProbe(
         } finally {
             stopTrace()
             activity?.let { a -> runner.runOnMainSync { a.window.removeOnFrameMetricsAvailableListener(listener); a.finish() } }
-            runner.runOnMainSync {
-                val e = prefs.edit()
-                if (!hadGlass) e.remove("glass_level") else when(glass) {
-                    is Int -> e.putInt("glass_level",glass)
-                    is String -> e.putString("glass_level",glass)
-                    is Boolean -> e.putBoolean("glass_level",glass)
-                    else -> error("Unexpected glass type")
-                }
-                check(e.commit())
-            }
             thread.quitSafely()
         }
         val reportName = if (referenceProbe) "navigation-reference-probe.json" else "navigation-frame-probe.json"
@@ -193,7 +179,7 @@ class NavigationFrameProbe(
             setBackgroundColor(0xff1b1b1b.toInt())
         }
         val title = android.widget.TextView(activity).apply {
-            text = "界面精简"
+            text = "功能开关"
             setTextColor(0xffededed.toInt())
             textSize = 30f
         }
@@ -221,7 +207,7 @@ class NavigationFrameProbe(
                     val forward = index > current
                     current=index
                     animation?.cancel()
-                    title.text = when(index) { 0 -> "Pulp"; 1 -> "界面精简"; 2 -> "液态玻璃"; else -> "日志与关于" }
+                    title.text = when(index) { 0 -> "Pulp"; 1 -> "功能开关"; 2 -> "主题与外观"; else -> "日志与关于" }
                     val slide=android.animation.ObjectAnimator.ofFloat(title,android.view.View.TRANSLATION_X,
                         dp(if(forward) 52 else -26).toFloat(),0f).apply { duration=240 }
                     val fade=android.animation.ObjectAnimator.ofFloat(title,android.view.View.ALPHA,0f,1f).apply { duration=180 }
@@ -261,7 +247,7 @@ class NavigationFrameProbe(
     private fun tap(label: String): Long {
         val bounds = cachedNavBounds[label] ?: run {
             val root = checkNotNull(runner.uiAutomation.rootInActiveWindow)
-            val node = search(root) { it.contentDescription?.toString() == label }
+            val node = search(root) { it.contentDescription?.toString() == label || it.text?.toString() == label }
                 ?: error("Missing navigation control: "+label)
             android.graphics.Rect().also(node::getBoundsInScreen)
         }

@@ -107,7 +107,7 @@ final class NativeUiHooks {
     CountSink countSink;
     private void recordBoundCount(Object info)throws Throwable {if(info!=null&&countSink!=null){countSink.record(info);host.log("Native detail reading fields captured");}}
     private boolean any(String[] keys){for(String key:keys)if(host.on(key))return true;return false;}
-    private String menuKey(String title,String kind){String key=Rules.mineKey(title,kind);return key!=null?key:TabletRules.key(host.tabletLayout(),title,kind);}
+    private String menuKey(String title,String kind){return Rules.menuKey(host.tabletLayout(),title,kind);}
     private boolean hiddenCard(String kind){String key=menuKey(null,kind);return key!=null&&host.on(key);}
     private static String enumName(Object value){return value instanceof Enum<?>?((Enum<?>)value).name():null;}
 
