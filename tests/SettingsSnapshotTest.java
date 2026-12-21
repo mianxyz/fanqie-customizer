@@ -20,9 +20,22 @@ public final class SettingsSnapshotTest {
         SettingsSnapshot filtered = new SettingsSnapshot(source);
         source.clear();
         check(filtered.flags.equals(Map.of("enabled", true, "hide_earn", false)), "type and privacy filters");
-        check(filtered.ints.size() == 9 && filtered.ints.get("glass_bar_style") == 0
+        check(filtered.ints.size() == 35 && filtered.ints.get("glass_bar_style") == 0
+            && filtered.ints.get("glass_rank_style") == 1
+            && filtered.ints.get("glass_rank_radius") == 16
+            && filtered.ints.get("glass_global_material") == 0
+            && filtered.ints.get("glass_global_mist") == 55
+            && filtered.ints.get("glass_global_blur") == 1
+            && filtered.ints.get("host_theme_day_square_accent") == -1
+            && filtered.ints.get("host_theme_night_square_bg") == -1
             && filtered.ints.get("glass_bar_width") == 50 && filtered.ints.get("glass_bar_alpha") == 90
-            && filtered.ints.get("glass_bar_icon_size") == 22,
+            && filtered.ints.get("glass_bar_icon_size") == 22
+            && filtered.ints.get("reader_margin_horizontal") == 0
+            && filtered.ints.get("reader_margin_vertical") == 0
+            && filtered.ints.get("reader_line_space") == 100
+            && filtered.ints.get("reader_para_space") == 100
+            && filtered.ints.get("host_theme_day_primary") == -1
+            && filtered.ints.get("host_theme_night_bar") == -1,
             "clamp, default, copy and reject unknown key");
 
         Random rng = new Random(74932L);

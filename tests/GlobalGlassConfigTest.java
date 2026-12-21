@@ -40,7 +40,7 @@ public final class GlobalGlassConfigTest {
         check(config.value("refresh_confirm")==null,"missing old refresh retains fallback");
         check(config.value("hide_search_bar")==null,"missing old search retains fallback");
         check(config.value(Rules.CHANNEL_KEYS[0])==null,"missing old channel retains fallback");
-        check(logs.equals(List.of("GlobalGlass config: enabled=true global=true cardText=true panels=true rankCover=false storeLiquid=false mineLiquid=false")),"first accepted state logged exactly once");
+        check(logs.equals(List.of("GlobalGlass config: enabled=true global=true cardText=true panels=true rankCover=false storeLiquid=false mineLiquid=false material=0 gMist=55 gBlur=1 rankStyle=1")),"first accepted state logged exactly once");
         accept.invoke(config,new HashMap<>(remote));
         remote.put("refresh_confirm",false);accept.invoke(config,remote);
         check(logs.size()==1,"same global state and old-business change do not repeat log");
@@ -50,14 +50,14 @@ public final class GlobalGlassConfigTest {
         check(!BookmallBusinessConfig.effective(remote,"glass_global_panels"),"explicit panels false retained");
         accept.invoke(config,remote);
         check(Boolean.FALSE.equals(config.value("glass_global_card_text"))&&Boolean.FALSE.equals(config.value("glass_global_panels")),"value preserves explicit child false");
-        check(logs.size()==2&&logs.get(1).equals("GlobalGlass config: enabled=true global=true cardText=false panels=false rankCover=false storeLiquid=false mineLiquid=false"),"changed children produce one state log");
+        check(logs.size()==2&&logs.get(1).equals("GlobalGlass config: enabled=true global=true cardText=false panels=false rankCover=false storeLiquid=false mineLiquid=false material=0 gMist=55 gBlur=1 rankStyle=1"),"changed children produce one state log");
         remote.put("glass_global_enabled",false);remote.put("enabled",false);accept.invoke(config,remote);
         check(!BookmallBusinessConfig.effective(remote,"glass_global_enabled")&&!BookmallBusinessConfig.effective(remote,"enabled"),"explicit masters false retained");
-        check(logs.size()==3&&logs.get(2).equals("GlobalGlass config: enabled=false global=false cardText=false panels=false rankCover=false storeLiquid=false mineLiquid=false"),"master changes produce one state log");
+        check(logs.size()==3&&logs.get(2).equals("GlobalGlass config: enabled=false global=false cardText=false panels=false rankCover=false storeLiquid=false mineLiquid=false material=0 gMist=55 gBlur=1 rankStyle=1"),"master changes produce one state log");
         accept.invoke(config,remote);check(logs.size()==3,"repeated disabled state silent");
         remote.put("glass_global_rank_cover",true);accept.invoke(config,remote);
         check(Boolean.TRUE.equals(config.value("glass_global_rank_cover")),"explicit rank cover true retained");
-        check(logs.size()==4&&logs.get(3).equals("GlobalGlass config: enabled=false global=false cardText=false panels=false rankCover=true storeLiquid=false mineLiquid=false"),"rank cover changes effective state log");
+        check(logs.size()==4&&logs.get(3).equals("GlobalGlass config: enabled=false global=false cardText=false panels=false rankCover=true storeLiquid=false mineLiquid=false material=0 gMist=55 gBlur=1 rankStyle=1"),"rank cover changes effective state log");
         accept.invoke(config,new HashMap<>(remote));check(logs.size()==4,"repeated rank cover state silent");
         remote.put("glass_global_rank_cover",false);accept.invoke(config,remote);
         check(Boolean.FALSE.equals(config.value("glass_global_rank_cover"))&&logs.size()==5,"rank cover explicit false round trip");
@@ -93,6 +93,21 @@ public final class GlobalGlassConfigTest {
         check(Boolean.TRUE.equals(config.value("rank_equal_columns")), "rank layout hot enable");
         remote.put("rank_equal_columns",false);accept.invoke(config,remote);
         check(Boolean.FALSE.equals(config.value("rank_equal_columns")), "rank layout hot disable");
+        for (String key : List.of("glass_rank_style", "glass_rank_radius", "glass_rank_mist", "glass_rank_blur", "glass_rank_saturation", "glass_rank_rim", "glass_rank_sheen", "glass_global_material", "glass_global_mist", "glass_global_blur")) {
+            check(BookmallBusinessConfig.managedIntKey(key), "managed int: " + key);
+        }
+        remote.put("glass_rank_style", 2);
+        remote.put("glass_global_mist", 72);
+        accept.invoke(config, remote);
+        check(Integer.valueOf(2).equals(config.intValue("glass_rank_style")), "live rank style int");
+        check(Integer.valueOf(72).equals(config.intValue("glass_global_mist")), "live global mist int");
+        remote.put("glass_rank_style", 99);
+        accept.invoke(config, remote);
+        check(Integer.valueOf(2).equals(config.intValue("glass_rank_style")), "clamped live rank style int");
+        remote.remove("glass_global_material");
+        remote.put("glass_global_store_liquid", true);
+        accept.invoke(config, remote);
+        check(Integer.valueOf(1).equals(config.intValue("glass_global_material")), "legacy store liquid migrates to material=1");
         System.out.println("GlobalGlassConfigTest passed (real map/value/accept and deduplicated state logs)");
     }
     private static void check(boolean value,String message){if(!value)throw new AssertionError(message);}

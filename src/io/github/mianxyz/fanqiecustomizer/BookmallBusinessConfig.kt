@@ -16,6 +16,9 @@ class BookmallBusinessConfig {
     @Volatile
     private var values: Map<String, Boolean> = emptyMap()
 
+    @Volatile
+    private var intValues: Map<String, Int> = emptyMap()
+
     private val loading = AtomicBoolean(false)
 
     @Volatile
@@ -31,6 +34,13 @@ class BookmallBusinessConfig {
             effective(values, key)
         } else {
             values[key]
+        }
+
+    fun intValue(key: String?): Int? =
+        if (key != null && accepted && managedIntKey(key)) {
+            intValues[key] ?: Rules.intDefault(key)
+        } else {
+            if (key == null) null else intValues[key]
         }
 
     @Suppress("DEPRECATION")
@@ -98,11 +108,29 @@ class BookmallBusinessConfig {
     @Synchronized
     private fun accept(all: Map<String, *>) {
         val next = HashMap<String, Boolean>()
+        val nextInts = HashMap<String, Int>()
         for ((k, v) in all) {
             if (manages(k) && v is Boolean) next[k] = v
+            else if (managedIntKey(k) && v is Int) nextInts[k] = Rules.clampInt(k, v)
+        }
+        // Migrate legacy dual liquid switches into the single global material selector when unset.
+        if (!nextInts.containsKey("glass_global_material") &&
+            (next["glass_global_store_liquid"] == true || next["glass_global_mine_liquid"] == true)
+        ) {
+            nextInts["glass_global_material"] = 1
         }
         values = Collections.unmodifiableMap(next)
+        intValues = Collections.unmodifiableMap(nextInts)
         accepted = true
+        RankGlassStyle.applyConfig(
+            style = nextInts["glass_rank_style"] ?: Rules.intDefault("glass_rank_style"),
+            radiusDp = nextInts["glass_rank_radius"] ?: Rules.intDefault("glass_rank_radius"),
+            mistPct = nextInts["glass_rank_mist"] ?: Rules.intDefault("glass_rank_mist"),
+            blurDp = nextInts["glass_rank_blur"] ?: Rules.intDefault("glass_rank_blur"),
+            saturationPct = nextInts["glass_rank_saturation"] ?: Rules.intDefault("glass_rank_saturation"),
+            rimPct = nextInts["glass_rank_rim"] ?: Rules.intDefault("glass_rank_rim"),
+            sheenPct = nextInts["glass_rank_sheen"] ?: Rules.intDefault("glass_rank_sheen"),
+        )
         GlobalGlassSurfaces.configurationChanged()
         val state = "GlobalGlass config: enabled=${effective(next, "enabled")}" +
             " global=${effective(next, "glass_global_enabled")}" +
@@ -110,7 +138,11 @@ class BookmallBusinessConfig {
             " panels=${effective(next, "glass_global_panels")}" +
             " rankCover=${effective(next, "glass_global_rank_cover")}" +
             " storeLiquid=${effective(next, "glass_global_store_liquid")}" +
-            " mineLiquid=${effective(next, "glass_global_mine_liquid")}"
+            " mineLiquid=${effective(next, "glass_global_mine_liquid")}" +
+            " material=${nextInts["glass_global_material"] ?: Rules.intDefault("glass_global_material")}" +
+            " gMist=${nextInts["glass_global_mist"] ?: Rules.intDefault("glass_global_mist")}" +
+            " gBlur=${nextInts["glass_global_blur"] ?: Rules.intDefault("glass_global_blur")}" +
+            " rankStyle=${nextInts["glass_rank_style"] ?: Rules.intDefault("glass_rank_style")}"
         if (state != lastGlobalConfig) {
             lastGlobalConfig = state
             log.accept(state)
@@ -153,5 +185,18 @@ class BookmallBusinessConfig {
                 key == "glass_rank_edge_feather" ||
                 key == "glass_global_store_liquid" ||
                 key == "glass_global_mine_liquid"
+
+        @JvmStatic
+        fun managedIntKey(key: String?): Boolean =
+            key == "glass_rank_style" ||
+                key == "glass_rank_radius" ||
+                key == "glass_rank_mist" ||
+                key == "glass_rank_blur" ||
+                key == "glass_rank_saturation" ||
+                key == "glass_rank_rim" ||
+                key == "glass_rank_sheen" ||
+                key == "glass_global_material" ||
+                key == "glass_global_mist" ||
+                key == "glass_global_blur"
     }
 }

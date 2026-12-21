@@ -14,13 +14,21 @@ public final class SettingsMenuStructureTest {
     public static void main(String[] args) throws Exception {
         String current = Files.readString(Path.of("app/src/main/kotlin/io/github/mianxyz/fanqiecustomizer/ui/settings/Spec.kt")).replace("\r\n", "\n");
         String old = Files.readString(Path.of("tests/fixtures/Spec-5.3.51.kt.txt"));
-        Set<String> added = Set.of("glass_global_enabled", "glass_global_card_text", "glass_global_panels", "glass_global_rank_cover", "glass_global_store_liquid", "glass_global_mine_liquid", "rank_equal_columns", "glass_rank_edge_feather");
+        Set<String> added = Set.of("glass_global_enabled", "glass_global_card_text", "glass_global_panels", "glass_global_rank_cover", "rank_equal_columns", "glass_rank_edge_feather");
+        Set<String> newInts = Set.of(
+            "glass_rank_style", "glass_rank_radius", "glass_rank_mist", "glass_rank_blur",
+            "glass_rank_saturation", "glass_rank_rim", "glass_rank_sheen",
+            "glass_global_material", "glass_global_mist", "glass_global_blur"
+        );
         Set<String> previous = keys(old), next = keys(current);
         previous.remove("hide_rank_recommend");
         previous.remove("glass_bottom_bar_docked");
+        previous.remove("glass_global_store_liquid");
+        previous.remove("glass_global_mine_liquid");
         check(!current.contains("固定使用贴底玻璃"), "conflicting legacy docked toggle removed from UI");
         check(previous.size() >= 35, "inventory parser coverage: " + previous.size());
-        check(next.containsAll(added), "all eight global keys declared");
+        check(next.containsAll(added), "all six global/rank keys declared");
+        check(next.containsAll(newInts), "all ten global/rank tuning ints declared");
         for (String key : added) {
             Matcher occurrences = Pattern.compile("ToggleSpec\\s*\\(\\s*\"" + Pattern.quote(key) + "\"").matcher(current);
             int count = 0;
@@ -35,6 +43,13 @@ public final class SettingsMenuStructureTest {
         next.remove("glass_bar_width");
         next.remove("glass_bar_bounce");
         next.remove("glass_bar_icon_size");
+        check(next.remove("reader_custom_layout") && !Rules.defaultOn("reader_custom_layout"), "reader custom layout toggle");
+        next.remove("reader_margin_horizontal");
+        next.remove("reader_margin_vertical");
+        next.remove("reader_line_space");
+        next.remove("reader_para_space");
+        check(next.remove("host_theme_enabled") && !Rules.defaultOn("host_theme_enabled"), "host theme toggle");
+        check(next.remove("local_book_online_tts") && !Rules.defaultOn("local_book_online_tts"), "local book online tts toggle");
         int widthStart = current.indexOf("key = \"glass_bar_width\"");
         check(widthStart >= 0 && current.indexOf("key = \"glass_bar_width\"", widthStart + 1) < 0, "width slider declared once");
         String width = current.substring(widthStart, current.indexOf("\n            ),", widthStart));
@@ -51,6 +66,7 @@ public final class SettingsMenuStructureTest {
         for (String prompt : Set.of("hide_push_prompt", "hide_coupon_popup"))
             check(next.remove(prompt) && !Rules.defaultOn(prompt), "independent opt-in prompt: " + prompt);
         next.removeAll(added);
+        next.removeAll(newInts);
         check(previous.equals(next), "settings key inventory changed: " + previous + " / " + next);
         for (String id : new String[]{"glass_nav", "top_visual", "mall_layout", "prompts", "floating", "global_glass", "rank", "book_id", "book_data", "listen"}) {
             check(current.contains("\"" + id + "\""), "missing route " + id);
@@ -58,15 +74,20 @@ public final class SettingsMenuStructureTest {
         Matcher category = Pattern.compile("private val catGlobalGlass\\s*=\\s*CategorySpec\\(([\\s\\S]*?)\\n    \\)").matcher(current);
         check(category.find(), "global glass category declaration");
         String rank = current.substring(current.indexOf("private val catRank"), current.indexOf("val featureCards:"));
-        check(keys(rank).equals(Set.of("glass_global_rank_cover", "glass_rank_edge_feather", "rank_equal_columns")), "ranking under appearance");
+        Set<String> rankAll = new TreeSet<>(Set.of("glass_global_rank_cover", "glass_rank_edge_feather", "rank_equal_columns",
+            "glass_rank_style", "glass_rank_radius", "glass_rank_mist", "glass_rank_blur",
+            "glass_rank_saturation", "glass_rank_rim", "glass_rank_sheen"));
+        check(keys(rank).equals(rankAll), "ranking under appearance: " + keys(rank));
         String global = category.group(1) + rank;
-        check(keys(global).equals(added), "global glass category owns exactly eight keys");
+        Set<String> globalAll = new TreeSet<>(added);
+        globalAll.addAll(newInts);
+        check(keys(global).equals(globalAll), "global glass + rank own exact keys: " + keys(global));
         check(global.indexOf("rank_equal_columns") > global.indexOf("glass_global_rank_cover"), "rank columns follows rank cover");
-        check(global.contains("推荐榜底部模糊") && global.contains("为推荐榜底部启用固定毛玻璃背景，自动适配日间与夜间。"), "rank cover precise copy");
-        check(global.contains("书城搜索与分类液态玻璃") && global.contains("为书城顶部搜索框与分类按钮启用与底栏同款的液态玻璃效果（不影响推荐流）。"), "store liquid precise copy");
-        check(global.contains("我的页顶部组件液态玻璃") && global.contains("为「我的」页顶部搜索框、九宫格与金币福利卡片启用与底栏同款的液态玻璃效果（不影响推荐流）。"), "mine liquid precise copy");
-        check(!global.contains("封面生成推荐榜") && !global.contains("封面拼贴"), "rank copy describes fixed frosted glass");
-        check(!Rules.defaultOn("glass_global_store_liquid") && !Rules.defaultOn("glass_global_mine_liquid"), "liquid children default off");
+        check(global.contains("启用推荐榜玻璃背景") && global.contains("极光/书封取色/晶透"), "rank cover precise copy");
+        check(global.contains("组件材质") && global.contains("options = listOf(\"磨砂\", \"液态\")"), "unified material selector");
+        check(!global.contains("glass_global_store_liquid") && !global.contains("glass_global_mine_liquid"), "duplicate liquid toggles removed from UI");
+        check(!global.contains("封面生成推荐榜") && !global.contains("封面拼贴"), "rank copy describes glass style cleanly");
+        check(!Rules.defaultOn("glass_global_store_liquid") && !Rules.defaultOn("glass_global_mine_liquid"), "legacy liquid defaults off");
         check(!Rules.defaultOn("glass_global_rank_cover"), "rank cover defaults off");
         check(global.contains("id = \"global_glass\""), "global glass route belongs to category");
         Matcher toggles = Pattern.compile("ToggleSpec\\s*\\(\\s*\"([^\"]+)\"([\\s\\S]*?)\\)").matcher(global);
@@ -78,8 +99,8 @@ public final class SettingsMenuStructureTest {
             String when = dependency.find() ? dependency.group(1) : "";
             check(dependencies.put(toggles.group(1), when) == null, "duplicate global toggle");
         }
-        check(declarations == 8, "exactly eight global toggle declarations");
-        check(dependencies.equals(Map.of("glass_rank_edge_feather", "glass_global_enabled", "rank_equal_columns", "", "glass_global_enabled", "", "glass_global_card_text", "glass_global_enabled", "glass_global_panels", "glass_global_enabled", "glass_global_rank_cover", "glass_global_enabled", "glass_global_store_liquid", "glass_global_enabled", "glass_global_mine_liquid", "glass_global_enabled")), "precise master/child dependencies: " + dependencies);
+        check(declarations == 6, "exactly six global/rank toggle declarations");
+        check(dependencies.equals(Map.of("glass_rank_edge_feather", "glass_global_enabled", "rank_equal_columns", "", "glass_global_enabled", "", "glass_global_card_text", "glass_global_enabled", "glass_global_panels", "glass_global_enabled", "glass_global_rank_cover", "glass_global_enabled")), "precise master/child dependencies: " + dependencies);
         check(current.contains("CardSpec(\"番茄外观\", listOf(catGlobalGlass, catGlassNav, catTopVisual, catRank))"), "global glass reachable from appearance card");
         check(Pattern.compile("fun defaultOn\\(key: String\\): Boolean = Rules\\.defaultOn\\(key\\)").matcher(current).find(), "Catalog defaults delegate to Rules");
         check(!Rules.defaultOn("glass_global_enabled"), "master defaults off");

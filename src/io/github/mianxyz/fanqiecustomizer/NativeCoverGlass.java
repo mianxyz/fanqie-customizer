@@ -18,6 +18,7 @@ final class NativeCoverGlass {
     static void installGuard(io.github.libxposed.api.XposedModule module){if(guarded)return;try{module.hook(View.class.getDeclaredMethod("setBackgroundDrawable",Drawable.class)).intercept(chain->{View v=(View)chain.getThisObject();CoverBackground cached=active.get(v);GlobalGlassSurfaces g=GlobalGlassSurfaces.instance();Drawable requested=(Drawable)chain.getArg(0);if(cached!=null&&requested!=cached&&g!=null&&g.rankCover()){cached.original=requested;return chain.proceed(new Object[]{cached});}return chain.proceed();});guarded=true;}catch(Throwable e){diagnostic("background-guard "+e.getClass().getSimpleName());}}
 
     static void imageChanged(){for(CoverBackground g:new ArrayList<>(active.values())){g.image=null;g.imageShader=null;View v=g.owner.get();if(v!=null)v.invalidate();}}
+    static void settingsChanged(){for(CoverBackground g:new ArrayList<>(active.values())){g.drawLogged=false;View v=g.owner.get();if(v!=null){v.invalidateOutline();v.invalidate();}}}
     private static void diagnostic(String text){Set<String> bucket=text.startsWith("layer ")?layerDiagnostics:diagnostics;synchronized(bucket){if(bucket.size()>=96||!bucket.add(text))return;}GlobalGlassSurfaces g=GlobalGlassSurfaces.instance();if(g!=null)g.logIssue("native-rank "+text);}
 
     /** Candidate is the exact direct ConstraintLayout parent of ti with hlf below ti. */
@@ -90,7 +91,7 @@ final class NativeCoverGlass {
             if(v instanceof ViewGroup){ViewGroup g=(ViewGroup)v;for(int i=0;i<g.getChildCount();i++)inspectLayers(g.getChildAt(i),depth+1);}
         }
         void restoreLayers(){for(Map.Entry<View,Drawable> e:cleared.entrySet())if(e.getKey().getBackground()==null)preservePadding(e.getKey(),e.getValue());for(Map.Entry<View,Drawable> e:foregrounds.entrySet())if(e.getKey().getForeground()==null)e.getKey().setForeground(e.getValue());cleared.clear();foregrounds.clear();for(Map.Entry<View,Boolean> e:fading.entrySet())e.getKey().setHorizontalFadingEdgeEnabled(e.getValue());fading.clear();}
-        public boolean onPreDraw(){View view=owner.get();if(view!=null){GlobalGlassSurfaces g=GlobalGlassSurfaces.instance();if(g!=null&&g.rankCover()){ensureBackground();boolean dark=HostTheme.isNight(view);if(night!=dark)safeUpdate(dark,"theme");}else restore(view);}return true;}
+        public boolean onPreDraw(){View view=owner.get();if(view!=null){GlobalGlassSurfaces g=GlobalGlassSurfaces.instance();if(g!=null&&g.rankCover()){ensureBackground();boolean dark=HostTheme.isNight(view);if(night!=dark)safeUpdate(dark,"theme");else RankGlassStyle.refreshIfNeeded(view);}else restore(view);}return true;}
         void ensureBackground(){View view=owner.get();if(view==null)return;Drawable replacement=view.getBackground();if(replacement!=this){original=replacement;preservePadding(view,this);diagnostic("background-restored cached=true");}}
         void safeUpdate(boolean dark,String entry){try{update(dark);}catch(Throwable error){diagnostic("update-error entry="+entry+" "+android.util.Log.getStackTraceString(error));}}
         Bitmap image;BitmapShader imageShader;final Matrix imageMatrix=new Matrix();
@@ -100,32 +101,19 @@ final class NativeCoverGlass {
             if(night!=dark){night=dark;discard();}
             if(layer!=null)layer.invalidate();view.invalidate();
         }
-        void discard(){if(Build.VERSION.SDK_INT>=29&&node!=null)node.discardDisplayList();node=null;}
-        void release(){restoreLayers();discard();}
+        void discard(){if(Build.VERSION.SDK_INT>=29&&node!=null)node.discardDisplayList();node=null;RankGlassStyle.discard(owner.get());}
+        void release(){restoreLayers();discard();RankGlassStyle.release(owner.get());}
         public void draw(Canvas canvas){View view=owner.get();Rect bounds=getBounds();if(view==null||bounds.isEmpty())return;
-            int width=textureSize(bounds.width()),height=textureSize(bounds.height());float density=view.getResources().getDisplayMetrics().density;
+            float density=view.getResources().getDisplayMetrics().density;
             boolean hardware=canvas.isHardwareAccelerated();
-            if(Build.VERSION.SDK_INT>=31&&hardware&&(node==null||rw!=width||rh!=height||renderDensity!=density||!node.hasDisplayList())){
-                discard();rw=width;rh=height;renderDensity=density;node=new RenderNode("PulpNativeRankFixedFrost");node.setPosition(0,0,rw,rh);node.setClipToBounds(true);
-                RecordingCanvas recording=node.beginRecording(rw,rh);
-                try{recording.drawColor(fixedSource(night));}finally{node.endRecording();}
-                float sigma=blurSigma(density);node.setRenderEffect(RenderEffect.createBlurEffect(sigma,sigma,Shader.TileMode.CLAMP));
-            }
-            int save=canvas.save();try{canvas.translate(bounds.left,bounds.top);int bw=bounds.width(),bh=bounds.height();area.set(0,0,bw,bh);if(clipW!=bw||clipH!=bh){clipW=bw;clipH=bh;clip.reset();clip.addRoundRect(area,RADIUS_PX,RADIUS_PX,Path.Direction.CW);}canvas.clipPath(clip);
-                if(Build.VERSION.SDK_INT>=31&&hardware&&node!=null&&node.hasDisplayList()){int scaled=canvas.save();canvas.scale(bw/(float)rw,bh/(float)rh);canvas.drawRenderNode(node);canvas.restoreToCount(scaled);}
-                else canvas.drawColor(fixedSource(night));
-                Bitmap custom=RankImageClient.bitmap;if(custom!=null&&!custom.isRecycled()){if(image!=custom){image=custom;imageShader=new BitmapShader(custom,Shader.TileMode.CLAMP,Shader.TileMode.CLAMP);}float scale=Math.max(area.width()/custom.getWidth(),area.height()/custom.getHeight());imageMatrix.setScale(scale,scale);imageMatrix.postTranslate((area.width()-custom.getWidth()*scale)/2,(area.height()-custom.getHeight()*scale)/2);imageShader.setLocalMatrix(imageMatrix);brush.setShader(imageShader);brush.setAlpha(255);canvas.drawRect(area,brush);brush.setShader(null);canvas.drawColor(night?0x66000000:0x24ffffff);}
-                if(mistShader==null||mistH!=bh||mistNight!=night){mistH=bh;mistNight=night;mistShader=new LinearGradient(0,0,0,bh,mistTop(night),mistBottom(night),Shader.TileMode.CLAMP);}
-                brush.setStyle(Paint.Style.FILL);brush.setColor(Color.WHITE);brush.setAlpha(255);brush.setShader(mistShader);canvas.drawRect(area,brush);brush.setShader(null);
-                float stroke=.75f*density;brush.setStyle(Paint.Style.STROKE);brush.setStrokeWidth(stroke);brush.setColor(night?0x42FFFFFF:0x99FFFFFF);area.inset(stroke/2,stroke/2);canvas.drawRoundRect(area,Math.max(0,RADIUS_PX-stroke/2),Math.max(0,RADIUS_PX-stroke/2),brush);brush.setStyle(Paint.Style.FILL);
-            }finally{canvas.restoreToCount(save);}
-            if(!drawLogged){drawLogged=true;diagnostic("render-fixed source="+String.format("#%08X",fixedSource(night))+" blurDp="+BLUR_DP+" night="+night+" hardware="+hardware);}
+            RankGlassStyle.drawPanel(canvas,view,bounds,night,RankImageClient.bitmap,density);
+            if(!drawLogged){drawLogged=true;diagnostic("render-fixed style="+RankGlassStyle.activeMode.getLabel()+" blurDp="+BLUR_DP+" night="+night+" hardware="+hardware);}
         }
         void drawOriginal(Canvas c){if(original==null)return;savedBounds.set(original.getBounds());try{original.setBounds(getBounds());original.draw(c);}finally{original.setBounds(savedBounds);}}
         public boolean getPadding(Rect out){out.set(padding);return paddingResult;}
         public int getMinimumWidth(){return original==null?0:original.getMinimumWidth();}public int getMinimumHeight(){return original==null?0:original.getMinimumHeight();}
         public int getIntrinsicWidth(){return original==null?-1:original.getIntrinsicWidth();}public int getIntrinsicHeight(){return original==null?-1:original.getIntrinsicHeight();}
-        public void getOutline(Outline out){out.setRoundRect(getBounds(),RADIUS_PX);}
+        public void getOutline(Outline out){View v=owner.get();float r=v==null?RADIUS_PX:RankGlassStyle.cornerRadius(v.getResources().getDisplayMetrics().density);out.setRoundRect(getBounds(),r);}
         public void setAlpha(int value){}public void setColorFilter(ColorFilter filter){}public int getOpacity(){return PixelFormat.TRANSLUCENT;}
         public void onViewAttachedToWindow(View v){if(v.getViewTreeObserver().isAlive()){v.getViewTreeObserver().removeOnPreDrawListener(this);v.getViewTreeObserver().addOnPreDrawListener(this);}ensureBackground();safeUpdate(HostTheme.isNight(v),"attach");}
         public void onViewDetachedFromWindow(View v){if(v.getViewTreeObserver().isAlive())v.getViewTreeObserver().removeOnPreDrawListener(this); /* Recycler reuse retains the cached drawable and attach guard. */}

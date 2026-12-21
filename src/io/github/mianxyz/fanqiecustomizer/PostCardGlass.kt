@@ -36,24 +36,75 @@ class PostCardGlass private constructor(
     private val single: Boolean
 ) : View.OnAttachStateChangeListener, ViewTreeObserver.OnPreDrawListener {
     private var cover: ImageView? = null
+    private var posterContainer: FrameLayout? = null
     private var cachedBookCover: ImageView? = null
     private var card: ViewGroup? = null
     private var header: View? = null
     private var glass: Glass? = null
     private var backdropColor: Int? = null
+    private var posterRefresh: Runnable? = null
+    private var inPosterDraw = false
+
+    private fun bindVideoCard(): Boolean {
+        if (BOOK_COVER == anchor.javaClass.name) return false
+        val root = anchor.parent as? ViewGroup ?: return false
+        val list = root.parent as? View ?: return false
+        if (CARD != root.javaClass.name || !isFeedContainer(list, true)) return false
+        var headerBox: FrameLayout? = null
+        var image: ImageView? = null
+        var title: String? = null
+        var author: String? = null
+        for (i in 0 until root.childCount) {
+            val child = root.getChildAt(i)
+            val name = child.javaClass.name
+            if (headerBox == null && child is FrameLayout) {
+                var foundImg: ImageView? = null
+                var imgCount = 0
+                for (j in 0 until child.childCount) {
+                    val inner = child.getChildAt(j)
+                    if (inner is ImageView) {
+                        imgCount++
+                        if (inner.javaClass.name == "com.facebook.drawee.view.SimpleDraweeView") {
+                            foundImg = inner
+                        }
+                    }
+                }
+                if (imgCount == 1 && foundImg != null) {
+                    headerBox = child
+                    image = foundImg
+                }
+            }
+            if (child is TextView && (name == "com.dragon.read.base.basescale.ScaleTextView" ||
+                    name == "com.dragon.read.base.basescale.ScaleBDTextView")
+            ) title = name
+            if (name == AUTHOR) author = name
+        }
+        val box = headerBox ?: return false
+        val img = image ?: return false
+        if (!videoShape(box.javaClass.name, root.javaClass.name, img.javaClass.name, title, author, true)) return false
+        card = root
+        header = box
+        cover = img
+        posterContainer = null
+        return true
+    }
 
     private fun bindSingleCard(): Boolean {
+        if (bindVideoCard()) return true
         val box = anchor.parent as? ViewGroup ?: return false
         val root = box.parent as? ViewGroup ?: return false
         val list = root.parent as? View ?: return false
         val book = BOOK_COVER == anchor.javaClass.name
         var image: ImageView? = null
+        var poster: FrameLayout? = null
         if (!book) {
             for (i in 0 until box.childCount) {
                 val candidate = box.getChildAt(i)
                 if (candidate is ImageView) {
                     if (image != null) return false
                     image = candidate
+                } else if (candidate is FrameLayout && poster == null) {
+                    poster = candidate
                 }
             }
             if (image == null) return false
@@ -81,6 +132,7 @@ class PostCardGlass private constructor(
         card = root
         header = box
         cover = image
+        posterContainer = poster
         return true
     }
 
@@ -114,12 +166,20 @@ class PostCardGlass private constructor(
         if (tree.isAlive) tree.removeOnPreDrawListener(this)
         restore()
         cover = null
+        posterContainer = null
         cachedBookCover = null
         header = null
         card = null
     }
 
+    private fun cancelPosterRefresh() {
+        val pending = posterRefresh ?: return
+        card?.removeCallbacks(pending)
+        posterRefresh = null
+    }
+
     private fun restore() {
+        cancelPosterRefresh()
         val currentGlass = glass ?: return
         val currentCard = card
         if (currentCard != null && currentCard.background === currentGlass) {
@@ -230,17 +290,42 @@ class PostCardGlass private constructor(
         return null
     }
 
+    private fun currentPoster(): FrameLayout? {
+        if (!single || cover == null) return null
+        val currentCard = card ?: return null
+        val currentHeader = header ?: return null
+        val p = posterContainer ?: return null
+        if (p.parent !== currentHeader || !p.isShown || !p.isLaidOut || p.left != 0 || p.top != 0 || currentHeader.top != 0) {
+            return null
+        }
+        if (!fits(currentCard.width, currentCard.height, currentHeader.bottom, p.width, p.height)) return null
+        var hasFullChild = false
+        for (i in 0 until p.childCount) {
+            val child = p.getChildAt(i)
+            if (child.isShown && child.isLaidOut &&
+                posterChildFits(p.width, p.height, child.width, child.height, child.javaClass.name, child is ImageView)
+            ) {
+                hasFullChild = true
+                break
+            }
+        }
+        return if (hasFullChild) p else null
+    }
+
     override fun onPreDraw(): Boolean {
+        if (inPosterDraw) return true
         val currentCard = card ?: return true
         val currentHeader = header ?: return true
         if (Build.VERSION.SDK_INT < 31 || !currentCard.isAttachedToWindow) return true
         try {
             val g = GlobalGlassSurfaces.instance()
             if (glass != null && currentCard.background !== glass) restore()
-            val image = if (g != null && anchor.isShown && currentHeader.isShown &&
+            val ownerShown = if (single && cover != null) currentCard.isShown else anchor.isShown
+            val canDraw = g != null && ownerShown && currentHeader.isShown &&
                 currentHeader.isHardwareAccelerated && currentCard.width > 0 && currentCard.height > 0 && g.cardText()
-            ) currentImage() else null
-            if (image == null) {
+            val image = if (canDraw) currentImage() else null
+            val poster = if (canDraw && image == null) currentPoster() else null
+            if (image == null && poster == null) {
                 restore()
             } else {
                 if (glass == null && currentCard.background != null) {
@@ -248,7 +333,30 @@ class PostCardGlass private constructor(
                     glass = created
                     currentCard.background = created
                 }
-                glass?.update(currentCard, image, backdropColor, currentCard.width, currentHeader.bottom, currentCard.height)
+                val currentGlass = glass ?: return true
+                if (image != null) {
+                    cancelPosterRefresh()
+                    currentGlass.update(currentCard, image, backdropColor, currentCard.width, currentHeader.bottom, currentCard.height)
+                } else if (poster != null) {
+                    inPosterDraw = true
+                    val needsSettle = try {
+                        currentGlass.updatePoster(currentCard, poster, currentCard.width, currentHeader.bottom, currentCard.height)
+                    } finally {
+                        inPosterDraw = false
+                    }
+                    if (needsSettle && posterRefresh == null) {
+                        val targetKey = currentGlass.pendingPosterKey
+                        val task = Runnable {
+                            posterRefresh = null
+                            val c = card ?: return@Runnable
+                            if (!c.isAttachedToWindow) return@Runnable
+                            glass?.markPosterSettled(targetKey)
+                            c.invalidate()
+                        }
+                        posterRefresh = task
+                        currentCard.postDelayed(task, 220L)
+                    }
+                }
             }
         } catch (failure: RuntimeException) {
             restore()
@@ -264,6 +372,7 @@ class PostCardGlass private constructor(
         private val area = RectF()
         private val radii = FloatArray(8)
         private var source: ImageView? = null
+        private var posterSource: FrameLayout? = null
         private var image: Drawable? = null
         private var top = 0
         private var width = 0
@@ -273,8 +382,87 @@ class PostCardGlass private constructor(
         private var cachedDensity = 0f
         private var cachedBackdrop: Int? = null
         private var cachedContentKey = 0L
+        private var settledPosterKey = 0L
+        var pendingPosterKey = 0L
+            private set
         private var dark = false
         private val scratchBounds = Rect()
+
+        fun markPosterSettled(key: Long) {
+            if (key == pendingPosterKey) {
+                settledPosterKey = key
+                // Force one final resample after async Compose poster render finishes.
+                cachedContentKey = 0L
+            }
+        }
+
+        private fun prepareLayer(view: View, w: Int, h: Int, split: Int, night: Boolean): Pair<Int, Int> {
+            val node = layer ?: return 1 to 1
+            val density = if (cachedDensity > 0f) cachedDensity else view.resources.displayMetrics.density.also { cachedDensity = it }
+            val x = maxOf(1, (w * 0.25f).roundToInt())
+            val y = maxOf(1, (h * 0.25f).roundToInt())
+            if (rw != x || rh != y) {
+                node.setPosition(0, 0, x, y)
+                node.setRenderEffect(RenderEffect.createBlurEffect(5.5f * density, 5.5f * density, Shader.TileMode.CLAMP))
+            }
+            if (top != split || width != w || height != h || dark != night) {
+                val r = 8f * density
+                area.set(0f, 0f, w.toFloat(), h.toFloat())
+                radii[4] = r
+                radii[5] = r
+                radii[6] = r
+                radii[7] = r
+                clip.reset()
+                clip.addRoundRect(area, radii, Path.Direction.CW)
+                tint.shader = LinearGradient(
+                    0f, 0f, 0f, h.toFloat(),
+                    if (night) 0xAC1E2026.toInt() else 0x78FFFFFF,
+                    if (night) 0xBC1E2026.toInt() else 0x98FFFFFF.toInt(),
+                    Shader.TileMode.CLAMP
+                )
+            }
+            return x to y
+        }
+
+        fun updatePoster(card: View, poster: FrameLayout, cardWidth: Int, split: Int, bottom: Int): Boolean {
+            val node = layer ?: return false
+            if (Build.VERSION.SDK_INT < 31) return false
+            val w = cardWidth
+            val h = bottom - split
+            if (w <= 0 || h <= 0 || poster.width <= 0 || poster.height <= 0) return false
+            val base = drawable
+            val night = if (base is ColorDrawable) Color.red(base.color) < 128 else HostTheme.isNight(poster)
+            val key = readPosterKey(poster)
+            if (posterSource === poster && cachedContentKey == key &&
+                top == split && width == w && height == h && dark == night && node.hasDisplayList()
+            ) {
+                return settledPosterKey != key
+            }
+            val (x, y) = prepareLayer(poster, w, h, split, night)
+            val c = node.beginRecording(x, y)
+            try {
+                c.scale(x / poster.width.toFloat(), y / (poster.height * 0.35f))
+                c.translate(0f, -poster.height * 0.65f)
+                poster.draw(c)
+            } finally {
+                node.endRecording()
+            }
+            top = split
+            width = w
+            height = h
+            dark = night
+            cachedBackdrop = null
+            cachedContentKey = key
+            pendingPosterKey = key
+            source = null
+            image = null
+            posterSource = poster
+            rw = x
+            rh = y
+            invalidateSelf()
+            card.invalidate()
+            return settledPosterKey != key
+        }
 
         fun update(card: View, view: ImageView, backdrop: Int?, cardWidth: Int, split: Int, bottom: Int) {
             val node = layer ?: return
@@ -345,6 +533,9 @@ class PostCardGlass private constructor(
             cachedContentKey = state.key
             source = view
             image = next
+            posterSource = null
+            settledPosterKey = 0L
+            pendingPosterKey = 0L
             rw = x
             rh = y
             invalidateSelf()
@@ -618,6 +809,20 @@ class PostCardGlass private constructor(
             tags == "com.dragon.read.widget.tag.CommonTagLayout"
 
         @JvmStatic
+        fun videoShape(
+            header: String?,
+            root: String?,
+            image: String?,
+            title: String?,
+            author: String?,
+            listItem: Boolean
+        ): Boolean = listItem && "android.widget.FrameLayout" == header && CARD == root &&
+            image == "com.facebook.drawee.view.SimpleDraweeView" &&
+            (title == "com.dragon.read.base.basescale.ScaleTextView" ||
+                title == "com.dragon.read.base.basescale.ScaleBDTextView") &&
+            AUTHOR == author
+
+        @JvmStatic
         fun bookShape(
             header: String?,
             root: String?,
@@ -706,6 +911,40 @@ class PostCardGlass private constructor(
         fun stackedCoverFits(width: Int, height: Int, top: Int, imageWidth: Int, imageHeight: Int): Boolean =
             width > 0 && imageWidth > 0 && imageHeight > 0 && top > 0 && top < height &&
                 imageWidth >= width * 0.45f && imageHeight >= top * 0.45f
+
+        @JvmStatic
+        fun posterChildFits(
+            posterWidth: Int,
+            posterHeight: Int,
+            childWidth: Int,
+            childHeight: Int,
+            childClass: String?,
+            isImage: Boolean
+        ): Boolean = posterWidth > 0 && posterHeight > 0 &&
+            abs(childWidth - posterWidth) <= 2 && abs(childHeight - posterHeight) <= 2 &&
+            (isImage || childClass == "androidx.compose.ui.platform.ComposeView")
+
+        private fun readPosterKey(poster: FrameLayout): Long {
+            var h = -3750763034362895579L
+            h = mix(h, System.identityHashCode(poster).toLong())
+            h = mix(h, poster.width.toLong())
+            h = mix(h, poster.height.toLong())
+            h = mix(h, poster.childCount.toLong())
+            for (i in 0 until poster.childCount) {
+                val child = poster.getChildAt(i)
+                h = mix(h, System.identityHashCode(child).toLong())
+                h = mix(h, child.visibility.toLong())
+                h = mix(h, child.width.toLong())
+                h = mix(h, child.height.toLong())
+                if (child is ViewGroup && child.childCount > 0) {
+                    val inner = child.getChildAt(0)
+                    h = mix(h, System.identityHashCode(inner).toLong())
+                    h = mix(h, inner.width.toLong())
+                    h = mix(h, inner.height.toLong())
+                }
+            }
+            return h
+        }
 
         // A neighboring page can be attached before the visible one has left the carousel.
         @JvmStatic

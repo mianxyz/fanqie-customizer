@@ -5,7 +5,7 @@ public final class MineVip600Test {
  public static final class Card{public final Kind a;public final List<Card> b;public Object c;public Card(Kind k,List<Card> l){a=k;b=l;}}
  static void ok(boolean v,String m){if(!v)throw new AssertionError(m);}
  public static void main(String[] args)throws Throwable{
-  ok(Rules.allSettingKeys().length==106&&!Rules.defaultOn("mine_vip")&&!Rules.isIntKey("mine_vip"),"106/default/type");
+  ok(Rules.allSettingKeys().length==135&&!Rules.defaultOn("mine_vip")&&!Rules.isIntKey("mine_vip"),"135/default/type");
   ok(Rules.MINE_KEYS.length==20&&Rules.MINE_LABELS[9].equals("会员中心")&&Rules.MINE_LABELS[10].equals("商城"),"menu");
   for(String type:List.of("VIP","MemberCenter"))ok("mine_vip".equals(Rules.mineKey(null,type)),type);
   ok("mine_vip".equals(Rules.mineKey("会员中心",null)),"title");ok(Rules.mineKey(null,"BOOK_COIN")==null,"coin preserved");

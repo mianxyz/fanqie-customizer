@@ -61,6 +61,15 @@ data class PageSpec(
  * 一级页只渲染分类入口（图标 + 标题 + 已开启数 / 总数 + 箭头），
  * 点进去才是开关列表。
  */
+/** 宿主主题色参数（-1 = 跟随番茄默认，0..0xFFFFFF = 24 位 RGB）。 */
+data class ColorSpec(
+    val key: String,
+    val title: String,
+    val description: String,
+    val isNight: Boolean,
+    val default: Int = -1,
+)
+
 data class CategorySpec(
     val id: String,
     val title: String,
@@ -70,6 +79,8 @@ data class CategorySpec(
     val note: String? = null,
     /** 该分类下的整型参数滑块，渲染在开关列表之后。 */
     val sliders: List<SliderSpec> = emptyList(),
+    /** 该分类下的颜色参数，渲染在自定义配色页。 */
+    val colors: List<ColorSpec> = emptyList(),
 )
 
 /**
@@ -202,22 +213,46 @@ object Catalog {
     private val catReader = CategorySpec(
         id = "reader",
         title = "阅读界面",
-        blurb = "章末入口和听书快捷按钮。",
+        blurb = "章末入口、听书按钮与阅读页间距排版。",
         icon = AppIcons.ChromeReaderMode,
         toggles = listOf(
             ToggleSpec("hide_reader_video_entry", "隐藏章末免广告入口", null),
             ToggleSpec("hide_reader_audio", "隐藏快捷听书按钮"),
+            ToggleSpec("reader_custom_layout", "自定义阅读页间距", "调整页边距（曲面屏推荐）、行距与段距；暂不支持字距，重启番茄生效。"),
+        ),
+        sliders = listOf(
+            SliderSpec(
+                key = "reader_margin_horizontal", title = "左右页边距增加",
+                min = 0, max = 48, default = 0, unit = "dp",
+                description = "两侧对称内缩，曲面屏推荐 8–20dp；分页与滚动均生效。",
+            ),
+            SliderSpec(
+                key = "reader_margin_vertical", title = "上下页边距增加",
+                min = 0, max = 48, default = 0, unit = "dp",
+                description = "上下对称内缩；仅分页模式生效，上下滚动保持原样。",
+            ),
+            SliderSpec(
+                key = "reader_line_space", title = "行距缩放",
+                min = 70, max = 220, default = 100, unit = "%",
+                description = "按番茄当前行距百分比缩放（100% 为原样）。",
+            ),
+            SliderSpec(
+                key = "reader_para_space", title = "段距缩放",
+                min = 0, max = 300, default = 100, unit = "%",
+                description = "按番茄当前段距百分比缩放（100% 为原样）。",
+            ),
         ),
     )
 
     private val catListen = CategorySpec(
         id = "listen",
         title = "自动阅读与听书",
-        blurb = "自动阅读和听书时的广告设置。",
+        blurb = "自动阅读、听书免广告与本地书在线朗读设置。",
         icon = AppIcons.Bolt,
         toggles = listOf(
             ToggleSpec("unlimited_autoread", "自动阅读不中断（免广告）", "让自动阅读额度判定恒为已授权，不再中断。"),
             ToggleSpec("unlimited_listen", "听书不中断（免广告）", "让听书额度判定恒为已授权，不再弹「看广告继续」。"),
+            ToggleSpec("local_book_online_tts", "本地书在线音色与字幕", "让本地导入书显示并使用番茄在线朗读音色与同步字幕（需联网由番茄服务器合成；切换后重启番茄生效）。"),
         ),
     )
 
@@ -303,14 +338,31 @@ object Catalog {
     private val catGlobalGlass = CategorySpec(
         id = "global_glass",
         title = "全局玻璃",
-        blurb = "控制番茄卡片、弹窗、书城和「我的」页面的玻璃效果。",
+        blurb = "控制书卡、页面面板与弹窗的玻璃效果（不含推荐榜）。",
         icon = AppIcons.GlassLayers,
         toggles = listOf(
-            ToggleSpec("glass_global_enabled", "启用全局玻璃", "为宿主页面的卡片与面板启用玻璃外观。"),
-            ToggleSpec("glass_global_card_text", "书籍文字区模糊玻璃", "延伸同卡封面氛围色，封面与文字保持清晰。", enabledWhen = "glass_global_enabled"),
-            ToggleSpec("glass_global_panels", "搜索栏、卡片与弹窗分级玻璃", "搜索轻模糊、面板中模糊、刷新确认弹窗重模糊。", enabledWhen = "glass_global_enabled"),
-            ToggleSpec("glass_global_store_liquid", "书城搜索与分类液态玻璃", "为书城顶部搜索框与分类按钮启用与底栏同款的液态玻璃效果（不影响推荐流）。", enabledWhen = "glass_global_enabled"),
-            ToggleSpec("glass_global_mine_liquid", "我的页顶部组件液态玻璃", "为「我的」页顶部搜索框、九宫格与金币福利卡片启用与底栏同款的液态玻璃效果（不影响推荐流）。", enabledWhen = "glass_global_enabled"),
+            ToggleSpec("glass_global_enabled", "启用全局玻璃", "总开关：同时控制书卡、页面面板与「推荐榜外观」中的玻璃效果。"),
+            ToggleSpec("glass_global_card_text", "书卡文字区模糊", "为推荐流书卡与帖子卡文字区添加模糊玻璃，封面与文字保持清晰。", enabledWhen = "glass_global_enabled"),
+            ToggleSpec("glass_global_panels", "页面面板与弹窗玻璃", "为书城、我的、书架、短剧与刷新确认弹窗启用分级玻璃（不影响推荐榜）。", enabledWhen = "glass_global_enabled"),
+        ),
+        sliders = listOf(
+            SliderSpec(
+                key = "glass_global_material", title = "组件材质",
+                description = "合并原「书城液态」「我的液态」，统一作用于书城搜索/分类与「我的」顶部组件（Android 13+）。",
+                min = 0, max = 1, default = 0,
+                options = listOf("磨砂", "液态"),
+            ),
+            SliderSpec(
+                key = "glass_global_mist", title = "面板雾面浓度",
+                description = "调节书城、我的、书架与短剧面板的雾面遮罩透明度（默认 55%）。",
+                min = 10, max = 95, default = 55, unit = "%",
+            ),
+            SliderSpec(
+                key = "glass_global_blur", title = "面板模糊强度",
+                description = "统一缩放面板高斯模糊半径（默认「标准」）。",
+                min = 0, max = 2, default = 1,
+                options = listOf("轻", "标准", "强"),
+            ),
         ),
     )
 
@@ -401,15 +453,80 @@ object Catalog {
         ),
     )
 
+    private val catHostTheme = CategorySpec(
+        id = "host_theme",
+        title = "番茄主题色",
+        blurb = "分别自定义番茄日间与夜间的主色调、强调色、背景色和底栏色。",
+        icon = AppIcons.Palette,
+        toggles = listOf(
+            ToggleSpec(
+                "host_theme_enabled", "启用番茄自定义主题色",
+                "替换番茄原生界面色彩、品牌强调色、窗口与底栏颜色；阅读纸张背景不受影响，重启番茄完整生效。",
+            ),
+        ),
+        colors = listOf(
+            ColorSpec("host_theme_day_primary", "主色调", "顶部栏与系统状态栏底色", isNight = false),
+            ColorSpec("host_theme_day_accent", "强调色", "按钮、选中态、标签与品牌高亮", isNight = false),
+            ColorSpec("host_theme_day_bg", "背景色", "页面与窗口底色（卡片自动留层次）", isNight = false),
+            ColorSpec("host_theme_day_bar", "底部操作栏颜色", "底部导航栏与系统导航条底色", isNight = false),
+            ColorSpec("host_theme_night_primary", "主色调", "夜间顶部栏与系统状态栏底色", isNight = true),
+            ColorSpec("host_theme_night_accent", "强调色", "夜间按钮、选中态、标签与品牌高亮", isNight = true),
+            ColorSpec("host_theme_night_bg", "背景色", "夜间页面与窗口底色（卡片自动留层次）", isNight = true),
+            ColorSpec("host_theme_night_bar", "底部操作栏颜色", "夜间底部导航栏与系统导航条底色", isNight = true),
+            ColorSpec("host_theme_day_square_accent", "书荒广场强调色", "书荒广场「去发表」按钮与话题高亮；未设时跟随强调色", isNight = false),
+            ColorSpec("host_theme_day_square_bg", "书荒广场背景色", "书荒广场独立页底色；未设时跟随背景色", isNight = false),
+            ColorSpec("host_theme_night_square_accent", "书荒广场强调色", "夜间书荒广场按钮与话题高亮；未设时跟随强调色", isNight = true),
+            ColorSpec("host_theme_night_square_bg", "书荒广场背景色", "夜间书荒广场独立页底色；未设时跟随背景色", isNight = true),
+        ),
+    )
+
     private val catRank = CategorySpec(
         id = "rank",
         title = "推荐榜外观",
-        blurb = "底图和边缘效果需开启全局玻璃。多列排版可单独设置。",
+        blurb = "与「全局玻璃」中的面板开关相互独立；玻璃与羽化需开启全局玻璃总开关。",
         icon = AppIcons.ViewCarousel,
         toggles = listOf(
-            ToggleSpec("glass_global_rank_cover", "推荐榜底部模糊", "为推荐榜底部启用固定毛玻璃背景，自动适配日间与夜间。", enabledWhen = "glass_global_enabled"),
+            ToggleSpec("glass_global_rank_cover", "启用推荐榜玻璃背景", "在推荐榜后方绘制独立玻璃背景（极光/书封取色/晶透），与面板开关解耦，自动适配明暗。", enabledWhen = "glass_global_enabled"),
             ToggleSpec("glass_rank_edge_feather", "推荐榜边缘轻微羽化", "将推荐榜左右两侧边缘改为柔和透明羽化过渡，避免内容硬裁切（默认关闭）。", enabledWhen = "glass_global_enabled"),
             ToggleSpec("rank_equal_columns", "推荐榜多列均分铺满", "将推荐榜所有列强制均分铺满当前屏幕（适合平板宽屏；手机端建议关闭，保持默认每页 8 本横向滑动）。"),
+        ),
+        sliders = listOf(
+            SliderSpec(
+                key = "glass_rank_style", title = "玻璃风格",
+                description = "可随时切换三种推荐榜背景，保存后立即生效。",
+                min = 0, max = 2, default = 1,
+                options = listOf("极光氛围", "书封取色", "晶透液态"),
+            ),
+            SliderSpec(
+                key = "glass_rank_radius", title = "圆角大小",
+                description = "0dp 为直角矩形，默认 16dp。",
+                min = 0, max = 32, default = 16, unit = "dp",
+            ),
+            SliderSpec(
+                key = "glass_rank_mist", title = "白雾遮罩浓度",
+                description = "越高文字越清晰，越低底色越鲜明（同时作用于自定义底图）。",
+                min = 0, max = 95, default = 55, unit = "%",
+            ),
+            SliderSpec(
+                key = "glass_rank_blur", title = "书封晕染强度",
+                description = "调节封面色彩晕染的模糊半径（仅「书封取色」生效）。",
+                min = 12, max = 64, default = 40, unit = "dp",
+            ),
+            SliderSpec(
+                key = "glass_rank_saturation", title = "书封色彩饱和度",
+                description = "调节封面晕染的鲜艳程度（仅「书封取色」生效，默认 160%）。",
+                min = 60, max = 220, default = 160, unit = "%",
+            ),
+            SliderSpec(
+                key = "glass_rank_rim", title = "高光描边强度",
+                description = "调节外侧细线与内侧立体白光描边亮度（0% 关闭描边）。",
+                min = 0, max = 100, default = 65, unit = "%",
+            ),
+            SliderSpec(
+                key = "glass_rank_sheen", title = "顶部光泽亮度",
+                description = "调节顶部柔光（及「晶透液态」斜向高光带）亮度。",
+                min = 0, max = 100, default = 60, unit = "%",
+            ),
         ),
     )
 
@@ -422,6 +539,7 @@ object Catalog {
     )
 
     val themeCards: List<CardSpec> = listOf(
+        CardSpec("配色与主题", listOf(catHostTheme)),
         CardSpec("番茄外观", listOf(catGlobalGlass, catGlassNav, catTopVisual, catRank)),
     )
 

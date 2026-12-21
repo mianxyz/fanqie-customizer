@@ -52,6 +52,15 @@ public final class PostCardGlassTest {
         check(!PostCardGlass.canReuseCache(true, true, true, false, false, true, true, true, true, true), "empty drawable bounds never locked in cache");
         check(!PostCardGlass.canReuseCache(true, true, true, false, false, false, false, true, true, true), "backdrop color change invalidates cache");
         check(!PostCardGlass.canReuseCache(true, true, true, false, false, false, true, true, true, false), "discarded display list invalidates cache");
+        check(PostCardGlass.posterChildFits(632, 885, 632, 885, "androidx.compose.ui.platform.ComposeView", false), "full-size Compose poster accepted");
+        check(PostCardGlass.posterChildFits(632, 885, 632, 885, "android.widget.ImageView", true), "full-size fallback poster image accepted");
+        check(!PostCardGlass.posterChildFits(632, 885, 80, 80, "android.widget.ImageView", true), "small badge inside poster rejected");
+        check(!PostCardGlass.posterChildFits(632, 885, 632, 885, "android.widget.TextView", false), "plain text overlay rejected");
+        String author="com.dragon.read.feed.bookmall.widget.NameWithQualityLayout";
+        check(PostCardGlass.videoShape("android.widget.FrameLayout", comic, cover, title, author, true), "video post card accepted");
+        check(!PostCardGlass.videoShape("android.widget.FrameLayout", comic, cover, title, author, false), "standalone video card rejected");
+        check(!PostCardGlass.videoShape("android.widget.FrameLayout", comic, cover, title, null, true), "video card without author rejected");
+        check(!PostCardGlass.videoShape(constraint, comic, cover, title, author, true), "non-frame video header rejected");
         System.out.println("PostCardGlassTest passed");
     }
 }

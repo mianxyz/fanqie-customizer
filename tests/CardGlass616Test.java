@@ -21,8 +21,17 @@ public final class CardGlass616Test {
   var other=new CardGlassHooks.CaptureRejection();check(!other.skip(b,1,d,2201),"cards isolated");
   String s=Files.readString(Path.of("src/io/github/mianxyz/fanqiecustomizer/CardGlassHooks.java"));
   check(s.indexOf("card.rejection.skip(actual,generation,drawable,now)")<s.indexOf("extracting.set(true);"),"gate before allocation and scan");
-  int reject=s.indexOf("if(placeholderPixels(pixels))");int end=s.indexOf("return;}",reject);
+  int reject=s.indexOf("if(placeholderPixels(pixels)||neutralPlaceholderPixels(pixels)||(average>>>24)<96)");int end=s.indexOf("return false;}",reject);
   String branch=s.substring(reject,end);check(branch.contains("card.rejection.reject(actual,generation,drawable,now)")&&branch.contains("source.recycle()")&&!branch.contains("card.source=")&&!branch.contains("sourceCache.put"),"placeholder retains existing source and cache");
+  check(CardGlassHooks.neutralPlaceholderPixels(new int[]{0xFFF6F6F6,0xFFF6F6F6,0xFFFFFFFF}),"flat light gray placeholder rejected");
+  check(CardGlassHooks.neutralPlaceholderPixels(new int[]{0xFFEBEBEB,0xFFF5F5F5}),"subtle light gray shimmer placeholder rejected");
+  check(CardGlassHooks.neutralPlaceholderPixels(new int[]{0xFFD0D0D0,0xFFF6F6F6}),"light gray placeholder with gray watermark rejected");
+  check(CardGlassHooks.neutralPlaceholderPixels(new int[]{0xFF222222,0xFF282828}),"flat dark gray placeholder rejected");
+  check(!CardGlassHooks.neutralPlaceholderPixels(new int[]{0xFFFCF6EF,0xFF1A1A1A}),"cream poster with dark text accepted");
+  check(!CardGlassHooks.neutralPlaceholderPixels(new int[]{0xFF9E1F18,0xFF9E1F18}),"chromatic red cover accepted");
+  check(!CardGlassHooks.neutralPlaceholderPixels(new int[]{0xFF808080,0xFF808080}),"mid-gray image not rejected");
+  check(!CardGlassHooks.neutralPlaceholderPixels(new int[]{0x00000000,0x00000000}),"transparent only handled by placeholderPixels");
+  check(s.contains("canvas.drawBitmap(card.software,null,card.dstRect,card.filterPaint)"),"uses cached pre-blurred bitmap instead of nested RenderNode");
   check(s.indexOf("card.rejection.clear();",end)<s.indexOf("sourceCache.put(key,new CachedSource(source,average,name))"),"acceptance clears only after placeholder check");
   check(CardGlassHooks.needsDeferredHeal(true,false,false,0),"ready source with missing text/bg schedules heal");
   check(CardGlassHooks.needsDeferredHeal(true,true,false,1),"ready source with white bg still visible schedules heal");
@@ -36,6 +45,19 @@ public final class CardGlass616Test {
   check(CardGlassHooks.resolveBackgroundCard(null,oldCard,newCard,true)==newCard,"missing element uses recycled owner card");
   check(CardGlassHooks.resolveBackgroundCard(oldCard,null,null,true)==oldCard,"element binding used when owner unknown");
   check(CardGlassHooks.resolveBackgroundCard(null,oldCard,null,false)==oldCard,"node binding fallback preserved");
-  System.out.println("CardGlass616Test passed (identity/generation, 180ms boundary, arrival, per-card, source/cache protection, deferred heal and recycle rebind)");
+  check(CardGlassHooks.resolvePainterCard(newCard,oldCard,true,oldCard,true)==newCard,"scoped cover always wins");
+  check(CardGlassHooks.resolvePainterCard(null,oldCard,true,newCard,true)==newCard,"recycled owner redirects stale cover painter to live card");
+  check(CardGlassHooks.resolvePainterCard(null,oldCard,true,newCard,false)==oldCard,"untrusted or different owner keeps matched painter binding");
+  check(CardGlassHooks.resolvePainterCard(null,oldCard,false,newCard,false)==null,"stale mismatched painter binding dropped");
+  check(CardGlassHooks.resolvePainterCard(null,null,false,newCard,false)==null,"unseen badge painter never hijacks live card");
+  check(s.contains("if((c.source==null||c.source.isRecycled())&&c.drawVersion!=null)"),"drawCover subscribes to drawVersion while source missing");
+  check(CardGlassHooks.shouldHandoffOwnerPainter(true,false,true,11,10),"fresh painter drawn after card creation hands off to missing source");
+  check(!CardGlassHooks.shouldHandoffOwnerPainter(false,false,true,11,10),"ready card skips handoff");
+  check(!CardGlassHooks.shouldHandoffOwnerPainter(true,true,true,11,10),"dynamic cover skips handoff");
+  check(!CardGlassHooks.shouldHandoffOwnerPainter(true,false,false,11,10),"ambiguous or missing owner skips handoff");
+  check(!CardGlassHooks.shouldHandoffOwnerPainter(true,false,true,10,10),"stale painter drawn before or at card creation skips handoff");
+  check(!CardGlassHooks.shouldHandoffOwnerPainter(true,false,true,5,0),"uninitialized card sequence skips handoff");
+  check(!s.contains("card dp-route")&&!s.contains("card bump-run")&&!s.contains("card dc-run"),"temporary probe logs removed");
+  System.out.println("CardGlass616Test passed (identity/generation, 180ms boundary, arrival, per-card, source/cache protection, deferred heal, recycle rebind and owner painter handoff)");
  }
 }

@@ -20,8 +20,8 @@ android {
         applicationId = "io.github.mianxyz.fanqiecustomizer"
         minSdk = 28
         targetSdk = 35
-        versionCode = 146
-        versionName = "6.2"
+        versionCode = 148
+        versionName = "6.3"
         testInstrumentationRunner = "io.github.mianxyz.fanqiecustomizer.ConfigBridgeInstrumentation"
     }
 

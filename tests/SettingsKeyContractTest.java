@@ -23,6 +23,14 @@ public final class SettingsKeyContractTest {
     private static final String[] UI_INT_KEYS = {
         "glass_bar_alpha", "glass_bar_blur", "glass_bar_corner",
         "glass_bar_margin", "glass_bar_bottom", "glass_bar_style", "glass_bar_width", "glass_bar_bounce", "glass_bar_icon_size",
+        "reader_margin_horizontal", "reader_margin_vertical", "reader_line_space", "reader_para_space",
+        "host_theme_day_primary", "host_theme_day_accent", "host_theme_day_bg", "host_theme_day_bar",
+        "host_theme_night_primary", "host_theme_night_accent", "host_theme_night_bg", "host_theme_night_bar",
+        "host_theme_day_square_accent", "host_theme_day_square_bg",
+        "host_theme_night_square_accent", "host_theme_night_square_bg",
+        "glass_rank_style", "glass_rank_radius", "glass_rank_mist", "glass_rank_blur",
+        "glass_rank_saturation", "glass_rank_rim", "glass_rank_sheen",
+        "glass_global_material", "glass_global_mist", "glass_global_blur",
     };
 
     /** Every key surfaced by the Compose UI as a boolean toggle. */
@@ -42,12 +50,13 @@ public final class SettingsKeyContractTest {
         // shelf
         "auto_expand_shelf", "hide_coin",
         // reader
-        "hide_reader_video_entry", "hide_reader_audio",
-        "hide_status_bar", "unlimited_listen", "unlimited_autoread",
+        "hide_reader_video_entry", "hide_reader_audio", "reader_custom_layout",
+        "hide_status_bar", "unlimited_listen", "unlimited_autoread", "local_book_online_tts",
         "glass_bottom_bar_floating", "glass_bottom_bar_docked",
         "glass_top_bar", "refresh_confirm",
         "glass_global_enabled", "glass_global_card_text", "glass_global_panels", "glass_global_rank_cover",
         "glass_global_store_liquid", "glass_global_mine_liquid", "rank_equal_columns", "glass_rank_edge_feather",
+        "host_theme_enabled",
         "hide_search_bar", "hide_widget_prompt",
         "glass_bottom_bar_swipe", "glass_bar_legacy_icons", "glass_bar_icons_only",
         "hide_banner", "hide_reader_ads", "hide_reader_live_popup", "hide_splash_ad", "hide_games",
@@ -99,7 +108,7 @@ public final class SettingsKeyContractTest {
         // 悄悄把非开关项暴露给宿主。
         // 导出集合 = 布尔键 + 整型键，必须与 UI 暴露的两组键完全一致。
         Set<String> exported = new TreeSet<>(Arrays.asList(Rules.allSettingKeys()));
-        check(exported.size() == 106, "105 previous settings plus icon size slider");
+        check(exported.size() == 135, "134 previous settings plus local_book_online_tts");
         Set<String> ui = new TreeSet<>(Arrays.asList(UI_KEYS));
         ui.addAll(Arrays.asList(UI_INT_KEYS));
         Set<String> missing = new TreeSet<>(ui);
@@ -125,8 +134,13 @@ public final class SettingsKeyContractTest {
             // 默认值必须落在合法区间内，否则首次启动就会被钳制走样。
             check(Rules.clampInt(key, def) == def, "default within range: " + key);
             // 越界值必须被钳制，不能把非法值写进宿主。
-            check(Rules.clampInt(key, -999) != -999, "clamps below range: " + key);
-            check(Rules.clampInt(key, 99999) != 99999, "clamps above range: " + key);
+            if (HostThemeRules.isColorKey(key)) {
+                check(Rules.clampInt(key, -999) == -1, "clamps color below range: " + key);
+                check(Rules.clampInt(key, 0x1000000) == 0xFFFFFF, "clamps color above range: " + key);
+            } else {
+                check(Rules.clampInt(key, -999) != -999, "clamps below range: " + key);
+                check(Rules.clampInt(key, 99999) != 99999, "clamps above range: " + key);
+            }
         }
         check(Rules.intDefault("glass_bar_width") == 100, "floating width defaults to legacy geometry");
         check(Rules.clampInt("glass_bar_width", -1) == 50 && Rules.clampInt("glass_bar_width", 101) == 100, "width bounds 50..100");

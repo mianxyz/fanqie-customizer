@@ -34,6 +34,8 @@ final class CardGlassHooks {
     private final List<WeakReference<Card>> cardRefs=new ArrayList<>();
     private final android.os.Handler main=new android.os.Handler(android.os.Looper.getMainLooper());
     private final Map<View,WeakReference<Card>> ownerCards=Collections.synchronizedMap(new WeakHashMap<>());
+    private final Map<View,OwnerPainter> ownerPainters=Collections.synchronizedMap(new WeakHashMap<>());
+    private final java.util.concurrent.atomic.AtomicLong drawSeq=new java.util.concurrent.atomic.AtomicLong();
     private final Set<View> ambiguousOwners=Collections.newSetFromMap(Collections.synchronizedMap(new WeakHashMap<>()));
     private final ThreadLocal<Card> frameCard=new ThreadLocal<>();
     // A nested image/badge gets its own draw boundary, so it never inherits the cover capture.
@@ -150,9 +152,9 @@ final class CardGlassHooks {
         }));
         isolated("DrawablePainter.j(f0.h)",()->module.hook(method("com.bytedance.kmp.image.painter.DrawablePainter","j",cls("f0.h"))).intercept(chain->{
             Object painter=chain.getThisObject();Card scoped=coverDrawing.get();if(scoped!=null)painterCards.put(painter,new PainterBinding(scoped,activeKey(scoped)));
-            Object result=chain.proceed();PainterBinding bound=painterCards.get(painter);Card card=scoped!=null?scoped:bound==null?null:bound.card.get();if(scoped==null&&card!=null&&!Objects.equals(bound.key,activeKey(card)))card=null;
+            Object result=chain.proceed();PainterBinding bound=painterCards.get(painter);Card boundCard=bound==null?null:bound.card.get();View owner=drawingOwner.get();Card fromOwner=ownerCard(owner);boolean boundMatchesKey=boundCard!=null&&Objects.equals(bound.key,activeKey(boundCard));boolean trustOwner=owner!=null&&!ambiguousOwners.contains(owner)&&boundCard!=null&&boundCard.owner.get()==owner;Card card=resolvePainterCard(scoped,boundCard,boundMatchesKey,fromOwner,trustOwner);
             if(card==null)card=dynamicOwnerCard();
-            if(card!=null&&(!card.dynamicCover||dynamicDraw(card,chain.getArg(0)))&&!Boolean.TRUE.equals(extracting.get()))try{if(card.dynamicCover)event(card,"dynamic-retry","via=DrawablePainter.j owner=matched");capture(card,painter);}catch(Throwable e){failure("DrawablePainter.j.capture",e);}return result;
+            if(card!=null&&(!card.dynamicCover||dynamicDraw(card,chain.getArg(0)))&&!Boolean.TRUE.equals(extracting.get())){if(scoped==null&&card!=boundCard)painterCards.put(painter,new PainterBinding(card,activeKey(card)));try{if(card.dynamicCover)event(card,"dynamic-retry","via=DrawablePainter.j owner=matched");if(capture(card,painter)&&!card.dynamicCover&&owner!=null&&!ambiguousOwners.contains(owner))ownerPainters.put(owner,new OwnerPainter(painter,drawSeq.incrementAndGet()));}catch(Throwable e){failure("DrawablePainter.j.capture",e);}}return result;
         }));
         isolated("Painter.f(f0.h,long,float,n0)",()->module.hook(method("androidx.compose.ui.graphics.painter.Painter","f",cls("f0.h"),long.class,float.class,cls("androidx.compose.ui.graphics.n0"))).intercept(chain->{
             Object painter=chain.getThisObject();once("card painter runtime-class="+painter.getClass().getName());
@@ -165,6 +167,8 @@ final class CardGlassHooks {
     private void tagBackgrounds(Object modifier,Card card){try{Class<?> f2=cls("kotlin.jvm.functions.Function2");Object visitor=Proxy.newProxyInstance(loader,new Class<?>[]{f2},(self,m,args)->{if(m.getName().equals(HostSymbols.methodName(f2,"invoke"))){Object element=args[1];if(element!=null&&element.getClass().getName().equals(HostSymbols.name("androidx.compose.foundation.BackgroundElement"))){if(card==null)bgElements.remove(element);else bgElements.put(element,card);WeakReference<Object> ref=elementNodes.get(element);if(ref!=null)bindBackground(ref.get(),card,"config.d.e");}return args[0];}if(m.getName().equals("hashCode"))return System.identityHashCode(self);if(m.getName().equals("equals"))return self==args[0];return "PulpBackgroundVisitor";});publicMethod("androidx.compose.ui.Modifier","foldIn",Object.class,f2).invoke(modifier,null,visitor);}catch(Throwable e){failure("card.tagBackgrounds",e);}}
     /** Call from existing lifecycle tick on setting change and during async image loads. */
     static <T> T resolveBackgroundCard(T fromElement,T fromNode,T fromOwner,boolean trustOwner){if(trustOwner&&fromOwner!=null&&fromElement!=fromOwner)return fromOwner;if(fromElement!=null)return fromElement;return fromNode!=null?fromNode:fromOwner;}
+    static <T> T resolvePainterCard(T scoped,T boundCard,boolean boundMatchesKey,T fromOwner,boolean trustOwner){if(scoped!=null)return scoped;if(trustOwner&&fromOwner!=null&&boundCard!=fromOwner)return fromOwner;if(boundCard!=null&&boundMatchesKey)return boundCard;return null;}
+    static boolean shouldHandoffOwnerPainter(boolean sourceMissing,boolean dynamicCover,boolean trustedOwner,long painterSeq,long cardCreatedSeq){return sourceMissing&&!dynamicCover&&trustedOwner&&cardCreatedSeq>0&&painterSeq>cardCreatedSeq;}
     private Card ownerCard(View owner){if(owner==null||ambiguousOwners.contains(owner))return null;WeakReference<Card> ref=ownerCards.get(owner);return ref==null?null:ref.get();}
     static boolean needsDeferredHeal(boolean hasSource,boolean textDrawn,boolean rootBgSkipped,int healBumps){return hasSource&&(!textDrawn||!rootBgSkipped)&&healBumps<2;}
     private void scheduleBump(Card c){if(c==null||c.pendingBump)return;c.pendingBump=true;main.post(()->{c.pendingBump=false;bumpDraw(c);View v=c.owner.get();if(v!=null&&v.isAttachedToWindow()){v.invalidate();v.postInvalidateOnAnimation();}});}
@@ -180,7 +184,7 @@ final class CardGlassHooks {
         boolean dynamic=Integer.valueOf(3).equals(field(coverBox,"b"));
         Object cover=dynamic?coverBox:selectCover(list(field(coverBox,"e")));
         if(cover==null)return;
-        Card card=state.roots.get(root);if(card==null){card=new Card();cardRefs.add(new WeakReference<>(card));event(card,"new","source=false");try{card.drawVersion=ComposeState.initial(loader);}catch(Throwable e){failure("card.drawVersion.create",e);}final Card c=card;
+        Card card=state.roots.get(root);if(card==null){card=new Card();card.createdSeq=drawSeq.incrementAndGet();cardRefs.add(new WeakReference<>(card));event(card,"new","source=false");try{card.drawVersion=ComposeState.initial(loader);}catch(Throwable e){failure("card.drawVersion.create",e);}final Card c=card;
             c.textAction=new CachedAction(scope->{once("card text modifier-draw");rememberOwner(c,true);try{drawText(c,scope);}catch(Throwable e){failure("DrawModifier.text.drawText",e);}finally{content(scope);}diagnose(c);});
             c.coverAction=new CachedAction(scope->{once("card cover modifier-draw");drawCover(c,scope);});
             card.dynamicCover=dynamic;state.roots.put(root,card);once("card bind root=100 coverBox="+(dynamic?3:101)+" text=100 children=2");}Object oldText=card.textNode.get(),oldCover=card.coverNode.get();if(oldText!=text||oldCover!=cover){state.textNodes.remove(oldText);state.coverNodes.remove(oldCover);card.textNode=new WeakReference<>(text);card.coverNode=new WeakReference<>(cover);}
@@ -216,24 +220,24 @@ final class CardGlassHooks {
             }
         }
     }
-    private void capture(Card card,Object painter)throws Throwable{
+    private boolean capture(Card card,Object painter)throws Throwable{
         String name=painter.getClass().getName();Drawable drawable=null;Bitmap actual=null;
         card.painterClass=name;
         if(name.equals(HostSymbols.name("com.bytedance.kmp.image.painter.DrawablePainter"))){Object raw=exactField(painter,"com.bytedance.kmp.image.painter.DrawablePainter","f");if(raw instanceof Drawable){drawable=(Drawable)raw;actual=drawableBitmap(drawable,Collections.newSetFromMap(new IdentityHashMap<>()),0);once("card drawable type="+drawable.getClass().getName()+" intrinsic="+drawable.getIntrinsicWidth()+"x"+drawable.getIntrinsicHeight()+" bounds="+drawable.getBounds()+" bitmap="+(actual==null?"none":actual.getWidth()+"x"+actual.getHeight()));}}
         else if(name.equals(HostSymbols.name("androidx.compose.ui.graphics.painter.a"))&&bitmapPainterSymbols()){Object image=exactField(painter,"androidx.compose.ui.graphics.painter.a","f");if(image!=null)actual=(Bitmap)method("androidx.compose.ui.graphics.j","a",cls("androidx.compose.ui.graphics.g1")).invoke(null,image);}
-        else {if(card.painter.get()!=painter){report("card cover-change id="+System.identityHashCode(card)+" event="+(++card.coverEvent)+" painter="+name+" painterId="+System.identityHashCode(painter)+" bitmap=unavailable");card.painter=new WeakReference<>(painter);}return;}
-        if(!card.dynamicCover){if(activeKey(card)==null)return;}
+        else {if(card.painter.get()!=painter){report("card cover-change id="+System.identityHashCode(card)+" event="+(++card.coverEvent)+" painter="+name+" painterId="+System.identityHashCode(painter)+" bitmap=unavailable");card.painter=new WeakReference<>(painter);}return false;}
+        if(!card.dynamicCover){if(activeKey(card)==null)return false;}
         // Resource placeholders, missing painters and recycled loader inputs are not book changes.
-        if(actual==null&&drawable==null)return;
+        if(actual==null&&drawable==null)return false;
         long now=android.os.SystemClock.uptimeMillis();
-        if(actual!=null&&actual.isRecycled())return;
+        if(actual!=null&&actual.isRecycled())return false;
         int generation=actual==null?0:actual.getGenerationId();
         if(card.painter.get()!=painter||card.observedBitmap.get()!=actual||card.observedGeneration!=generation){
             report("card cover-change id="+System.identityHashCode(card)+" event="+(++card.coverEvent)+" painter="+name+" painterId="+System.identityHashCode(painter)+" bitmap="+(actual==null?"null":actual.getWidth()+"x"+actual.getHeight()+"@"+System.identityHashCode(actual))+" generation="+generation+" config="+(actual==null?"drawable":actual.getConfig()));
             card.painter=new WeakReference<>(painter);card.observedBitmap=new WeakReference<>(actual);card.observedGeneration=generation;
         }
-        if(card.drawable.get()==drawable&&card.bitmap.get()==actual&&card.source!=null&&card.generation==generation&&(actual!=null||now-card.stamp<500))return;
-        if(card.rejection.skip(actual,generation,drawable,now))return;
+        if(card.drawable.get()==drawable&&card.bitmap.get()==actual&&card.source!=null&&card.generation==generation&&(actual!=null||now-card.stamp<500))return false;
+        if(card.rejection.skip(actual,generation,drawable,now))return false;
         extracting.set(true);
         try{
             Bitmap source;
@@ -242,10 +246,10 @@ final class CardGlassHooks {
                 h=Math.min(240,h);source=Bitmap.createBitmap(w,h,Bitmap.Config.ARGB_8888);
                 // Software Canvas rejects HARDWARE loader bitmaps; retain an independent software copy.
                 Bitmap readable=actual.getConfig()==Bitmap.Config.HARDWARE?actual.copy(Bitmap.Config.ARGB_8888,false):actual;
-                if(readable==null)return;
+                if(readable==null)return false;
                 try{new Canvas(source).drawBitmap(readable,null,new Rect(0,0,w,h),new Paint(Paint.FILTER_BITMAP_FLAG));}finally{if(readable!=actual)readable.recycle();}
             }else{
-                int iw=drawable.getIntrinsicWidth(),ih=drawable.getIntrinsicHeight();Rect bounds=drawable.getBounds();if(iw<=0)iw=bounds.width();if(ih<=0)ih=bounds.height();if(iw<=0||ih<=0){once("card drawable-await-bounds type="+drawable.getClass().getName());return;}
+                int iw=drawable.getIntrinsicWidth(),ih=drawable.getIntrinsicHeight();Rect bounds=drawable.getBounds();if(iw<=0)iw=bounds.width();if(ih<=0)ih=bounds.height();if(iw<=0||ih<=0){once("card drawable-await-bounds type="+drawable.getClass().getName());return false;}
                 int w=Math.min(160,iw),h=Math.max(1,Math.min(240,Math.round(ih*(w/(float)iw))));
                 source=Bitmap.createBitmap(w,h,Bitmap.Config.ARGB_8888);Rect old=new Rect(drawable.getBounds());
                 try{drawable.setBounds(0,0,w,h);drawable.draw(new Canvas(source));}finally{drawable.setBounds(old);}
@@ -254,14 +258,14 @@ final class CardGlassHooks {
             int average=bottomAveragePixels(pixels,source.getWidth(),source.getHeight());
             // Uniform white/transparent loader placeholders must never replace a ready cover.
             // Bitmap generations invalidate rejection immediately; mutable wrappers retry after 180ms.
-            if(placeholderPixels(pixels)){card.rejection.reject(actual,generation,drawable,now);report("card placeholder id="+System.identityHashCode(card)+" painter="+name+" bottomAvgARGB="+argb(average));source.recycle();return;}
+            if(placeholderPixels(pixels)||neutralPlaceholderPixels(pixels)||(average>>>24)<96){card.rejection.reject(actual,generation,drawable,now);report("card placeholder id="+System.identityHashCode(card)+" painter="+name+" bottomAvgARGB="+argb(average));source.recycle();return false;}
             card.rejection.clear();
             if(card.dynamicCover){long hash=1469598103934665603L;for(int pixel:pixels){hash^=pixel;hash*=1099511628211L;}card.identityResolved=true;card.resolvedDay="dynamic-content:"+source.getWidth()+"x"+source.getHeight()+":"+Long.toHexString(hash);card.resolvedNight=card.resolvedDay;event(card,"dynamic-source","identity=content-digest painter="+name);}
             card.bottomAvgARGB=average;card.sourcePainterClass=name;
             String key=activeKey(card);card.sourceKey=key;if(key!=null)sourceCache.put(key,new CachedSource(source,average,name));
             report("card source-pixels id="+System.identityHashCode(card)+" event="+(card.sourceEvent+1)+" painter="+name+" src="+source.getWidth()+"x"+source.getHeight()+" bottomAvgARGB="+argb(average));
             // Do not recycle old bitmaps while a RenderNode display list may reference them.
-            card.source=source;card.drawable=new WeakReference<>(drawable);card.bitmap=new WeakReference<>(actual);card.stamp=now;card.generation=generation;card.textDrawn=false;card.rootBgSkipped=false;card.healBumps=0;once("card source-ready "+name+" card="+System.identityHashCode(card)+" event="+(++card.sourceEvent));card.software=null;scheduleBump(card);if(Build.VERSION.SDK_INT>=29&&card.render!=null)card.render.discardDisplayList();card.render=null;invalidateAll();
+            card.source=source;card.drawable=new WeakReference<>(drawable);card.bitmap=new WeakReference<>(actual);card.stamp=now;card.generation=generation;card.textDrawn=false;card.rootBgSkipped=false;card.healBumps=0;once("card source-ready "+name+" card="+System.identityHashCode(card)+" event="+(++card.sourceEvent));card.software=null;scheduleBump(card);if(Build.VERSION.SDK_INT>=29&&card.render!=null)card.render.discardDisplayList();card.render=null;invalidateAll();return true;
         }finally{extracting.remove();}
     }
     private void drawText(Card card,Object scope)throws Throwable{
@@ -279,17 +283,19 @@ final class CardGlassHooks {
         View owner=card.owner.get();float density=owner!=null?owner.getResources().getDisplayMetrics().density:((Number)method("e1.e","getDensity").invoke(scope)).floatValue();
         float radius=8f*density;
         int rw=Math.max(1,Math.round(width*.25f)),rh=Math.max(1,Math.round(height*.25f));
-        if(hardware&&(card.render==null||!card.render.hasDisplayList()||card.rw!=rw||card.rh!=rh)){
-            event(card,"render-rebuild","reason="+(card.render==null?"null":!card.render.hasDisplayList()?"display-list-lost":"size")+" root="+card.rootBgSkipped);
-            if(card.render!=null)card.render.discardDisplayList();RenderNode node=new RenderNode("PulpCardCoverOnly");node.setPosition(0,0,rw,rh);
-            RecordingCanvas recording=node.beginRecording(rw,rh);try{card.srcRect.set(0,Math.min(card.source.getHeight()-1,(int)(card.source.getHeight()*.65f)),card.source.getWidth(),card.source.getHeight());card.dstRect.set(0,0,rw,rh);recording.drawBitmap(card.source,card.srcRect,card.dstRect,card.filterPaint);}finally{node.endRecording();}
-            node.setRenderEffect(RenderEffect.createBlurEffect(5.5f*density,5.5f*density,Shader.TileMode.CLAMP));card.render=node;card.rw=rw;card.rh=rh;
+        int bw=Math.max(1,Math.min(64,rw)),bh=Math.max(1,Math.min(24,rh));
+        // Draw a cached pre-blurred bitmap directly instead of a nested RenderNode+RenderEffect,
+        // avoiding Android 17 / ComposeView empty blur layers after refresh while cutting GPU blur cost.
+        if(card.software==null||card.software.isRecycled()||card.sw!=bw||card.sh!=bh){
+            event(card,"render-rebuild","reason=bitmap-blur root="+card.rootBgSkipped);
+            float bsigma=5.5f*density*(bw/(float)Math.max(1,rw));
+            card.software=gaussianCover(card.source,bw,bh,bsigma);card.sw=bw;card.sh=bh;
         }
         int saved=canvas.save();try{
             if(card.clipW!=width||card.clipH!=height||card.clipR!=radius){card.clipRect.set(0,0,width,height);card.clipRadii[4]=card.clipRadii[5]=card.clipRadii[6]=card.clipRadii[7]=radius;card.clip.reset();card.clip.addRoundRect(card.clipRect,card.clipRadii,Path.Direction.CW);card.clipW=width;card.clipH=height;card.clipR=radius;}
-            canvas.clipPath(card.clip);int scaled=canvas.save();canvas.scale(width/rw,height/rh);
-            if(hardware)canvas.drawRenderNode(card.render);else{if(card.software==null||card.sw!=rw||card.sh!=rh){card.software=gaussianCover(card.source,rw,rh,5.5f*density);card.sw=rw;card.sh=rh;}canvas.drawBitmap(card.software,0,0,card.filterPaint);}
-            canvas.restoreToCount(scaled);boolean isNight=night();Paint tint=card.tint;tint.setAlpha(255);
+            canvas.clipPath(card.clip);card.dstRect.set(0,0,Math.max(1,Math.round(width)),Math.max(1,Math.round(height)));
+            canvas.drawBitmap(card.software,null,card.dstRect,card.filterPaint);
+            boolean isNight=night();Paint tint=card.tint;tint.setAlpha(255);
             if(isNight){tint.setShader(null);tint.setColor(0xA61E2026);}else{int bottom=SourceRules.dark(card.bottomAvgARGB)?0x78FFFFFF:0x72FFFFFF;if(card.dayShader==null||card.gradH!=height||card.gradBottom!=bottom){card.dayShader=new LinearGradient(0,0,0,height,0x52FFFFFF,bottom,Shader.TileMode.CLAMP);card.gradH=height;card.gradBottom=bottom;}tint.setShader(card.dayShader);}
             canvas.drawRect(0,0,width,height,tint);tint.setShader(null);tint.setColor(isNight?0x28ffffff:0x99FFFFFF);canvas.drawRect(0,0,width,.75f*density,tint);
         }finally{canvas.restoreToCount(saved);}
@@ -303,6 +309,8 @@ final class CardGlassHooks {
     private static String argb(int color){return String.format(java.util.Locale.ROOT,"#%08X",color);}
     static int bottomAveragePixels(int[] pixels,int width,int height){long a=0,r=0,g=0,b=0,n=0;for(int i=(int)(height*.65f)*width;i<pixels.length;i++){int p=pixels[i];a+=p>>>24;r+=(p>>>16)&255;g+=(p>>>8)&255;b+=p&255;n++;}return n==0?0:((int)(a/n)<<24)|((int)(r/n)<<16)|((int)(g/n)<<8)|(int)(b/n);}
     static boolean placeholderPixels(int[] pixels){for(int p:pixels)if((p>>>24)>96&&(((p>>>16)&255)<248||((p>>>8)&255)<248||(p&255)<248))return false;return true;}
+    /** Rejects flat neutral gray loading/skeleton placeholders (e.g. #F6F6F6, #EBEBEB, #222222) so real covers replace them. */
+    static boolean neutralPlaceholderPixels(int[] pixels){int minV=255,maxV=0;boolean any=false;for(int p:pixels){if((p>>>24)<=96)continue;any=true;int r=(p>>>16)&255,g=(p>>>8)&255,b=p&255;if(Math.abs(r-g)>6||Math.abs(g-b)>6||Math.abs(r-b)>6)return false;int lo=Math.min(r,Math.min(g,b)),hi=Math.max(r,Math.max(g,b));if(lo<minV)minV=lo;if(hi>maxV)maxV=hi;if(maxV-minV>48)return false;}return any&&(minV>=180||maxV<=88);}
     private static int bottomAverage(Bitmap source){
         long a=0,r=0,g=0,b=0,n=0;int top=(int)(source.getHeight()*.65f);
         for(int y=top;y<source.getHeight();y++)for(int x=0;x<source.getWidth();x++){int p=source.getPixel(x,y);a+=p>>>24;r+=(p>>>16)&255;g+=(p>>>8)&255;b+=p&255;n++;}
@@ -357,7 +365,7 @@ final class CardGlassHooks {
         if(c.coverIdentity.update(resolved[0],resolved[1]))clearSource(c,"cover-url-changed");
         c.identityResolved=SourceRules.known(resolved[0])!=null||SourceRules.known(resolved[1])!=null;c.resolvedDay=SourceRules.known(resolved[0]);c.resolvedNight=SourceRules.known(resolved[1]);syncSource(c);
     }
-    private void drawCover(Card c,Object scope)throws Throwable{rememberOwner(c,true);if(c.dynamicCover){long size=((Number)publicMethod("f0.h","c").invoke(scope)).longValue();c.coverWidth=Float.intBitsToFloat((int)(size>>>32));}boolean hw=false;try{hw=nativeCanvas(scope).isHardwareAccelerated();}catch(Throwable e){failure("cover.canvas",e);}event(c,"cover",hw?"hw=true":"hw=false");Card prev=coverDrawing.get();coverDrawing.set(c);try{content(scope);}finally{if(prev==null)coverDrawing.remove();else coverDrawing.set(prev);}}
+    private void drawCover(Card c,Object scope)throws Throwable{rememberOwner(c,true);if((c.source==null||c.source.isRecycled())&&c.drawVersion!=null)publicMethod("androidx.compose.runtime.State","getValue").invoke(c.drawVersion);if(c.dynamicCover){long size=((Number)publicMethod("f0.h","c").invoke(scope)).longValue();c.coverWidth=Float.intBitsToFloat((int)(size>>>32));}boolean hw=false;try{hw=nativeCanvas(scope).isHardwareAccelerated();}catch(Throwable e){failure("cover.canvas",e);}event(c,"cover",hw?"hw=true":"hw=false");Card prev=coverDrawing.get();coverDrawing.set(c);try{content(scope);}finally{if(prev==null)coverDrawing.remove();else coverDrawing.set(prev);}if((c.source==null||c.source.isRecycled())&&!c.dynamicCover&&!Boolean.TRUE.equals(extracting.get())){View owner=c.owner.get();boolean trusted=owner!=null&&!ambiguousOwners.contains(owner);OwnerPainter op=trusted?ownerPainters.get(owner):null;if(shouldHandoffOwnerPainter(true,c.dynamicCover,trusted,op==null?0:op.seq,c.createdSeq)){Object p=op.painter.get();String key=activeKey(c);if(p!=null&&key!=null){painterCards.put(p,new PainterBinding(c,key));try{capture(c,p);}catch(Throwable e){failure("drawCover.handoff",e);}}}}}
     private Canvas nativeCanvas(Object scope)throws Throwable{Object context=publicMethod("f0.h","U0").invoke(scope);Object cc=publicMethod("f0.a$b","a").invoke(context);return (Canvas)publicMethod("androidx.compose.ui.graphics.c","a",cls("androidx.compose.ui.graphics.g0")).invoke(null,cc);}
     private void bindBackground(Object node,Card card,String reason){if(node==null)return;Card old=bgNodes.get(node);if(card==null)bgNodes.remove(node);else bgNodes.put(node,card);if(card!=null&&old!=card)event(card,"rebind","reason="+reason+" node="+System.identityHashCode(node)+" root=mapped");}
     private List<Card> allCards(){List<Card> out=new ArrayList<>();for(Iterator<WeakReference<Card>> it=cardRefs.iterator();it.hasNext();){Card c=it.next().get();if(c==null)it.remove();else out.add(c);}return out;}
@@ -365,6 +373,7 @@ final class CardGlassHooks {
     private String activeKey(Card c){return c.identityResolved?SourceRules.cacheKey(c.resolvedDay,c.resolvedNight,night()):null;}
     private void syncSource(Card c){String key=activeKey(c);if(c.source!=null&&!Objects.equals(c.sourceKey,key)){c.source=null;c.software=null;c.textDrawn=false;c.rootBgSkipped=false;c.healBumps=0;if(Build.VERSION.SDK_INT>=29&&c.render!=null)c.render.discardDisplayList();c.render=null;scheduleBump(c);}if(key==null){event(c,"source","resolved=false ready="+(c.source!=null));return;}if(c.source!=null)return;CachedSource cached=sourceCache.get(key);if(cached==null||cached.bitmap.isRecycled()){event(c,"cache-miss","key="+Integer.toHexString(key.hashCode()));return;}c.source=cached.bitmap;c.sourceKey=key;c.bottomAvgARGB=cached.average;c.sourcePainterClass=cached.painter;c.software=null;c.render=null;c.textDrawn=false;c.rootBgSkipped=false;c.healBumps=0;scheduleBump(c);event(c,"cache-hit","key="+Integer.toHexString(key.hashCode())+" mode="+(night()?"night":"day"));invalidateAll();}
     static final class SourceCache<V>{final int limit;final LinkedHashMap<String,V> entries=new LinkedHashMap<>(16,.75f,true);SourceCache(int limit){this.limit=limit;}synchronized V get(String key){return key==null?null:entries.get(key);}synchronized void put(String key,V value){if(key==null||value==null)return;entries.put(key,value);while(entries.size()>limit){Iterator<String> it=entries.keySet().iterator();it.next();it.remove();}}synchronized int size(){return entries.size();}}
+    private static final class OwnerPainter{final WeakReference<Object> painter;final long seq;OwnerPainter(Object p,long s){painter=new WeakReference<>(p);seq=s;}}
     private static final class PainterBinding{final WeakReference<Card> card;final String key;PainterBinding(Card c,String k){card=new WeakReference<>(c);key=k;}}
     private static final class CachedSource{final Bitmap bitmap;final int average;final String painter;CachedSource(Bitmap b,int a,String p){bitmap=b;average=a;painter=p;}}
     private Object exactField(Object o,String owner,String name)throws Throwable{Field f=declaredField(owner,name);f.setAccessible(true);return f.get(o);}
@@ -387,7 +396,7 @@ final class CardGlassHooks {
         }
         void clear(){rejected=false;rejectedBitmap.clear();rejectedDrawable.clear();}
     }
-    private static final class Card {final Path clip=new Path();final RectF clipRect=new RectF();final float[] clipRadii=new float[8];final Rect srcRect=new Rect(),dstRect=new Rect();final Paint tint=new Paint(),filterPaint=new Paint(Paint.FILTER_BITMAP_FLAG);LinearGradient dayShader;float clipW=-1f,clipH=-1f,clipR=-1f,gradH=-1f;int gradBottom;final CaptureRejection rejection=new CaptureRejection();int eventSerial;String sourceKey,resolvedDay,resolvedNight;boolean identityResolved,dynamicCover;float coverWidth,dynamicArea;final Map<String,String> lastEvents=new HashMap<>();Object drawVersion;int revision,sourceEvent,coverEvent,observedGeneration,bottomAvgARGB,healBumps;boolean rootBgSkipped,diagnosed,lastHardware,textDrawn,pendingBump;float textWidth,textHeight;String painterClass="none",sourcePainterClass="none";WeakReference<Object> painter=new WeakReference<>(null);WeakReference<Bitmap> observedBitmap=new WeakReference<>(null);Bitmap software;int sw,sh;final SourceRules.Identity coverIdentity=new SourceRules.Identity();WeakReference<Object> textNode=new WeakReference<>(null),coverNode=new WeakReference<>(null);CachedAction textAction,coverAction;WeakReference<View> owner=new WeakReference<>(null);int generation;WeakReference<Drawable> drawable=new WeakReference<>(null);WeakReference<Bitmap> bitmap=new WeakReference<>(null);Bitmap source;RenderNode render;int rw,rh;long stamp;}
+    private static final class Card {final Path clip=new Path();final RectF clipRect=new RectF();final float[] clipRadii=new float[8];final Rect srcRect=new Rect(),dstRect=new Rect();final Paint tint=new Paint(),filterPaint=new Paint(Paint.FILTER_BITMAP_FLAG);LinearGradient dayShader;float clipW=-1f,clipH=-1f,clipR=-1f,gradH=-1f;int gradBottom;final CaptureRejection rejection=new CaptureRejection();int eventSerial;long createdSeq;String sourceKey,resolvedDay,resolvedNight;boolean identityResolved,dynamicCover;float coverWidth,dynamicArea;final Map<String,String> lastEvents=new HashMap<>();Object drawVersion;int revision,sourceEvent,coverEvent,observedGeneration,bottomAvgARGB,healBumps;boolean rootBgSkipped,diagnosed,lastHardware,textDrawn,pendingBump;float textWidth,textHeight;String painterClass="none",sourcePainterClass="none";WeakReference<Object> painter=new WeakReference<>(null);WeakReference<Bitmap> observedBitmap=new WeakReference<>(null);Bitmap software;int sw,sh;final SourceRules.Identity coverIdentity=new SourceRules.Identity();WeakReference<Object> textNode=new WeakReference<>(null),coverNode=new WeakReference<>(null);CachedAction textAction,coverAction;WeakReference<View> owner=new WeakReference<>(null);int generation;WeakReference<Drawable> drawable=new WeakReference<>(null);WeakReference<Bitmap> bitmap=new WeakReference<>(null);Bitmap source;RenderNode render;int rw,rh;long stamp;}
     /** Weak identity keys: host Modifier.equals compares values and must not merge cards. */
     private static final class IdentityWeakMap<V>{
         final ReferenceQueue<Object> queue=new ReferenceQueue<>();final Map<Key,V> values=new HashMap<>();

@@ -45,6 +45,16 @@ public final class ShelfQueueTest {
         check(!ShelfPanel.isShelfFilterLabel("编辑"));
         check(!ShelfPanel.isShelfFilterLabel(""));
         check(!ShelfPanel.isShelfFilterLabel(null));
-        System.out.println("ShelfQueueTest passed (resume, corruption, path, inline art, deduplication, manifest, shelf filter label)");
+        check(ShelfPanel.isBookshelfContainerClass("com.dragon.read.component.biz.impl.bookshelf.tab.NoInterceptCoordinatorLayout"));
+        check(ShelfPanel.isBookshelfContainerClass("com.dragon.read.component.biz.impl.bookshelf.filter.filterpanel.BSFilterPanelLayout"));
+        check(!ShelfPanel.isBookshelfContainerClass("com.dragon.read.component.biz.impl.NewBookMallFragment"));
+        check(!ShelfPanel.isBookshelfContainerClass(null));
+        check(ShelfPanel.isBookListClass("androidx.recyclerview.widget.RecyclerView"));
+        check(ShelfPanel.isBookListClass("com.dragon.read.component.biz.impl.bookshelf.booklayout.RecyclerBookLayoutV2"));
+        check(!ShelfPanel.isBookListClass("android.widget.LinearLayout"));
+        String sp = Files.readString(Path.of("src/io/github/mianxyz/fanqiecustomizer/ShelfPanel.kt"));
+        check(!sp.contains("root.findViewById<View>(filter)"));
+        check(sp.contains("findBookshelfFilterFallback(root)") && sp.contains("findHorizontalFilterLayout(sibling, 0)"));
+        System.out.println("ShelfQueueTest passed (resume, corruption, path, inline art, deduplication, manifest, shelf filter lookup)");
     }
 }

@@ -28,9 +28,19 @@ class ShelfPanel(private val a: Activity) {
     private var badge: TextView? = null
     private var badgeNight: Boolean? = null
     private var listenerBound = false
+    private var watchedTarget: View? = null
     private val ui = Handler(Looper.getMainLooper())
     private val selection = LinkedHashSet<String>()
     private var owner: String? = null
+
+    private val targetDetachListener = object : View.OnAttachStateChangeListener {
+        override fun onViewAttachedToWindow(v: View) {}
+        override fun onViewDetachedFromWindow(v: View) {
+            v.removeOnAttachStateChangeListener(this)
+            if (watchedTarget === v) watchedTarget = null
+            if (!a.isDestroyed) bindListener()
+        }
+    }
 
     private val layoutListener = object : ViewTreeObserver.OnGlobalLayoutListener {
         override fun onGlobalLayout() {
@@ -89,26 +99,99 @@ class ShelfPanel(private val a: Activity) {
         return false
     }
 
-    /** Phone bookshelf layout keeps dz2 GONE and shows the sibling filter_layout ("筛选 |"). */
+    private fun collectById(origin: View, id: Int, out: MutableList<View>) {
+        if (id == 0) return
+        val stack = ArrayDeque<View>()
+        stack.addLast(origin)
+        while (stack.isNotEmpty()) {
+            val view = stack.removeLast()
+            if (view.id == id) out.add(view)
+            if (view is ViewGroup) {
+                for (i in view.childCount - 1 downTo 0) {
+                    stack.addLast(view.getChildAt(i))
+                }
+            }
+        }
+    }
+
+    private fun findHorizontalFilterLayout(view: View, depth: Int): LinearLayout? {
+        if (depth > 2 || !view.isShown) return null
+        if (view is LinearLayout && view.orientation == LinearLayout.HORIZONTAL && containsFilterLabel(view, 0)) {
+            return view
+        }
+        if (view is ViewGroup && view !is LinearLayout && !isBookListClass(view.javaClass.name)) {
+            for (i in 0 until view.childCount) {
+                val found = findHorizontalFilterLayout(view.getChildAt(i), depth + 1)
+                if (found != null) return found
+            }
+        }
+        return null
+    }
+
+    private fun findBookshelfFilterFallback(origin: View): LinearLayout? {
+        val stack = ArrayDeque<View>()
+        stack.addLast(origin)
+        while (stack.isNotEmpty()) {
+            val view = stack.removeLast()
+            val name = view.javaClass.name
+            if (view.isShown && isBookshelfContainerClass(name) && view is ViewGroup) {
+                val nested = ArrayDeque<View>()
+                nested.addLast(view)
+                while (nested.isNotEmpty()) {
+                    val child = nested.removeLast()
+                    val childName = child.javaClass.name
+                    if (!child.isShown || isBookListClass(childName)) continue
+                    if (child is LinearLayout && child.orientation == LinearLayout.HORIZONTAL && containsFilterLabel(child, 0)) {
+                        return child
+                    }
+                    if (child is ViewGroup) {
+                        for (i in child.childCount - 1 downTo 0) {
+                            nested.addLast(child.getChildAt(i))
+                        }
+                    }
+                }
+            } else if (view is ViewGroup && !isBookListClass(name)) {
+                for (i in view.childCount - 1 downTo 0) {
+                    stack.addLast(view.getChildAt(i))
+                }
+            }
+        }
+        return null
+    }
+
+    /** Phone bookshelf layout keeps dz2 GONE and shows filter_layout ("筛选 |"), often beside another hidden dz2. */
     private fun filterTarget(): LinearLayout? {
-        val primary = if (filter != 0) root.findViewById<View>(filter) else null
-        if (primary is LinearLayout && primary.isShown) return primary
-        val parent = primary?.parent as? ViewGroup
-        if (parent != null) {
-            for (i in 0 until parent.childCount) {
-                val sibling = parent.getChildAt(i)
-                if (sibling !== primary && sibling is LinearLayout && sibling.isShown &&
-                    sibling.orientation == LinearLayout.HORIZONTAL && containsFilterLabel(sibling, 0)
-                ) {
-                    return sibling
+        if (filter != 0) {
+            val matches = ArrayList<View>(4)
+            collectById(root, filter, matches)
+            for (candidate in matches) {
+                if (candidate is LinearLayout && candidate.isShown) return candidate
+            }
+            for (candidate in matches) {
+                val parent = candidate.parent as? ViewGroup ?: continue
+                for (i in 0 until parent.childCount) {
+                    val sibling = parent.getChildAt(i)
+                    if (sibling === candidate) continue
+                    val found = findHorizontalFilterLayout(sibling, 0)
+                    if (found != null) return found
                 }
             }
         }
         if (fallbackFilter != 0) {
-            val fb = root.findViewById<View>(fallbackFilter)
-            if (fb is LinearLayout && fb.isShown) return fb
+            val fallbacks = ArrayList<View>(2)
+            collectById(root, fallbackFilter, fallbacks)
+            for (fb in fallbacks) {
+                if (fb is LinearLayout && fb.isShown) return fb
+            }
         }
-        return null
+        return findBookshelfFilterFallback(root)
+    }
+
+    private fun watchTarget(target: View) {
+        if (watchedTarget === target) return
+        watchedTarget?.removeOnAttachStateChangeListener(targetDetachListener)
+        watchedTarget = target
+        target.addOnAttachStateChangeListener(targetDetachListener)
     }
 
     private fun attach(): Boolean {
@@ -117,6 +200,7 @@ class ShelfPanel(private val a: Activity) {
         val target = filterTarget()
         if (current != null && current.isAttachedToWindow && current.parent === target && current.isShown) {
             styleBadge(current, DownloadUiStyle.palette(a))
+            watchTarget(target)
             return true
         }
         if (target == null) return false
@@ -137,10 +221,11 @@ class ShelfPanel(private val a: Activity) {
         styleBadge(next, p)
         badge = next
         val lp = LinearLayout.LayoutParams(-2, dp(28)).apply {
-            rightMargin = dp(if (target === (if (filter != 0) root.findViewById<View>(filter) else null)) 10 else 8)
+            rightMargin = dp(if (filter != 0 && target.id == filter) 10 else 8)
             gravity = Gravity.CENTER_VERTICAL
         }
         target.addView(next, 0, lp)
+        watchTarget(target)
         return true
     }
 
@@ -335,6 +420,15 @@ class ShelfPanel(private val a: Activity) {
         @JvmStatic
         fun isShelfFilterLabel(text: String?): Boolean =
             text != null && text.trim().startsWith("筛选")
+
+        @JvmStatic
+        fun isBookshelfContainerClass(name: String?): Boolean =
+            name == "com.dragon.read.component.biz.impl.bookshelf.tab.NoInterceptCoordinatorLayout" ||
+                name == "com.dragon.read.component.biz.impl.bookshelf.filter.filterpanel.BSFilterPanelLayout"
+
+        @JvmStatic
+        fun isBookListClass(name: String?): Boolean =
+            name != null && (name.contains("RecyclerView") || name.contains("RecyclerBookLayout"))
 
         @JvmStatic
         fun check(a: Activity) {

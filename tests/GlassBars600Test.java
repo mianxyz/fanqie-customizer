@@ -8,7 +8,7 @@ public final class GlassBars600Test {
   ok(!BottomNavigationRules.visibleSlot(true,false,8,100,false,true));ok(!BottomNavigationRules.visibleSlot(true,false,0,0,false,true));ok(!BottomNavigationRules.visibleSlot(true,false,0,100,true,true));ok(!BottomNavigationRules.visibleSlot(true,true,0,100,false,true));ok(BottomNavigationRules.visibleSlot(true,false,0,0,false,false));
   for(int x=-100;x<600;x++)ok(Set.of(0,2,3,4).contains(BottomNavigationRules.nearest(x,new int[]{0,2,3,4},new float[]{50,150,250,350})));ok(BottomNavigationRules.nearest(2,new int[]{},new float[]{})==-1);
   var types=List.of("BookStore","VideoSeriesFeedTab","LuckyBenefit","Bookshelf","MyProfile");for(String label:List.of("福利","领现金","0.5元","","赚钱")){ok(!BottomNavigationRules.hidden(true,types,Set.of("hide_welfare_float"))[2]);ok(BottomNavigationRules.hidden(true,types,Set.of("hide_earn"))[2]);}
-  ok(Rules.allSettingKeys().length==106&&Rules.intDefault("glass_bar_bounce")==50&&PrivacyRules.settingKey("glass_bar_bounce"));
+  ok(Rules.allSettingKeys().length==135&&Rules.intDefault("glass_bar_bounce")==50&&PrivacyRules.settingKey("glass_bar_bounce"));
   String source=Files.readString(Path.of("src/io/github/mianxyz/fanqiecustomizer/GlassSurfaces.java"));ok(source.contains("!visibleTab(bar,index)"));ok(source.contains("fitVisibleTabs(bar,track)"));ok(source.contains("c instanceof ViewGroup || c instanceof GlassBackdropView"));ok(source.contains("+400L"));ok(source.contains("rc.drawRenderNode(backdrop.sourceNode)"));
   System.out.println("GlassBars600Test passed (all bounce values and extremes converge; visible slots; 360..412dp/ tablet equal widths; earn enum independent of title)");
  }

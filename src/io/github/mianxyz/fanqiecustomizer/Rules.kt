@@ -44,7 +44,33 @@ object Rules {
         "glass_bar_style",
         "glass_bar_bounce",     // 液态弹性 0..100
         "glass_bar_width",      // 悬浮底栏宽度百分比 50..100
-        "glass_bar_icon_size"   // 底栏图标大小 dp 16..32
+        "glass_bar_icon_size",  // 底栏图标大小 dp 16..32
+        "reader_margin_horizontal", // 阅读页左右额外边距 dp 0..48
+        "reader_margin_vertical",   // 阅读页上下额外边距 dp 0..48
+        "reader_line_space",        // 阅读页行距缩放 % 70..220
+        "reader_para_space",        // 阅读页段距缩放 % 0..300
+        "host_theme_day_primary",   // 日间主色调 RGB，-1 为默认
+        "host_theme_day_accent",    // 日间强调色 RGB，-1 为默认
+        "host_theme_day_bg",        // 日间背景色 RGB，-1 为默认
+        "host_theme_day_bar",       // 日间底栏色 RGB，-1 为默认
+        "host_theme_night_primary", // 夜间主色调 RGB，-1 为默认
+        "host_theme_night_accent",  // 夜间强调色 RGB，-1 为默认
+        "host_theme_night_bg",      // 夜间背景色 RGB，-1 为默认
+        "host_theme_night_bar",     // 夜间底栏色 RGB，-1 为默认
+        "host_theme_day_square_accent",   // 日间书荒广场强调色 RGB，-1 为跟随强调色
+        "host_theme_day_square_bg",       // 日间书荒广场背景色 RGB，-1 为跟随背景色
+        "host_theme_night_square_accent", // 夜间书荒广场强调色 RGB，-1 为跟随强调色
+        "host_theme_night_square_bg",     // 夜间书荒广场背景色 RGB，-1 为跟随背景色
+        "glass_rank_style",               // 推荐榜玻璃风格 0=极光氛围 1=书封取色 2=晶透液态
+        "glass_rank_radius",              // 推荐榜圆角 dp 0..32
+        "glass_rank_mist",                // 推荐榜白雾遮罩浓度 % 0..95
+        "glass_rank_blur",                // 推荐榜书封晕染强度 dp 12..64
+        "glass_rank_saturation",          // 推荐榜书封色彩饱和度 % 60..220
+        "glass_rank_rim",                 // 推荐榜高光描边强度 % 0..100
+        "glass_rank_sheen",               // 推荐榜顶部光泽亮度 % 0..100
+        "glass_global_material",          // 全局面板组件材质 0=磨砂 1=液态
+        "glass_global_mist",              // 全局面板雾面浓度 % 10..95
+        "glass_global_blur"               // 全局面板模糊强度 0=轻 1=标准 2=强
     )
 
     /**
@@ -56,7 +82,13 @@ object Rules {
     const val LEGACY_GLASS_BAR = "glass_bottom_bar"
 
     /** 整型参数默认值，顺序与 INT_KEYS 一致。 */
-    @JvmField val INT_DEFAULTS = intArrayOf(55, 1, 24, 12, 16, 0, 50, 100, 22)
+    @JvmField val INT_DEFAULTS = intArrayOf(
+        55, 1, 24, 12, 16, 0, 50, 100, 22,
+        0, 0, 100, 100,
+        -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1,
+        1, 16, 55, 40, 160, 65, 60,
+        0, 55, 1
+    )
 
     @JvmStatic
     fun intDefault(key: String?): Int {
@@ -88,23 +120,43 @@ object Rules {
         "glass_bar_bounce" -> value.coerceIn(0, 100)
         "glass_bar_width" -> value.coerceIn(50, 100)
         "glass_bar_icon_size" -> value.coerceIn(16, 32)
+        "reader_margin_horizontal" -> value.coerceIn(0, 48)
+        "reader_margin_vertical" -> value.coerceIn(0, 48)
+        "reader_line_space" -> value.coerceIn(70, 220)
+        "reader_para_space" -> value.coerceIn(0, 300)
+        "host_theme_day_primary", "host_theme_day_accent", "host_theme_day_bg", "host_theme_day_bar",
+        "host_theme_night_primary", "host_theme_night_accent", "host_theme_night_bg", "host_theme_night_bar",
+        "host_theme_day_square_accent", "host_theme_day_square_bg",
+        "host_theme_night_square_accent", "host_theme_night_square_bg" ->
+            HostThemeRules.clampColor(value)
+        "glass_rank_style" -> value.coerceIn(0, 2)
+        "glass_rank_radius" -> value.coerceIn(0, 32)
+        "glass_rank_mist" -> value.coerceIn(0, 95)
+        "glass_rank_blur" -> value.coerceIn(12, 64)
+        "glass_rank_saturation" -> value.coerceIn(60, 220)
+        "glass_rank_rim" -> value.coerceIn(0, 100)
+        "glass_rank_sheen" -> value.coerceIn(0, 100)
+        "glass_global_material" -> value.coerceIn(0, 1)
+        "glass_global_mist" -> value.coerceIn(10, 95)
+        "glass_global_blur" -> value.coerceIn(0, 2)
         else -> value
     }
 
     @JvmField val EXTRA_KEYS = arrayOf(
         "enabled", "in_app_entry", "book_download", "debug", "trace_ab", "local_vip",
         "hide_welfare_float", "hide_post_float", "hide_drama_resume", "auto_expand_shelf", "hide_coin",
-        "hide_reader_video_entry", "hide_reader_audio",
+        "hide_reader_video_entry", "hide_reader_audio", "reader_custom_layout",
         "hide_banner", "hide_reader_ads", "hide_reader_live_popup", "hide_splash_ad", "hide_games",
         "hide_status_bar",
-        "unlimited_listen", "unlimited_autoread",
+        "unlimited_listen", "unlimited_autoread", "local_book_online_tts",
         "hide_search_bar", "hide_widget_prompt",
         "glass_bottom_bar_swipe", "glass_bar_legacy_icons", "glass_bar_icons_only",
         "glass_bottom_bar_floating", "glass_bottom_bar_docked", "glass_top_bar", "refresh_confirm",
         "hide_income", "hide_frequent_games", "show_book_id", "book_id_search",
         "force_open_removed", "raw_read_counts", "hide_update_popup", "hide_push_prompt", "hide_coupon_popup",
         "glass_global_enabled", "glass_global_card_text", "glass_global_panels", "glass_global_rank_cover",
-        "glass_global_store_liquid", "glass_global_mine_liquid", "rank_equal_columns", "glass_rank_edge_feather"
+        "glass_global_store_liquid", "glass_global_mine_liquid", "rank_equal_columns", "glass_rank_edge_feather",
+        "host_theme_enabled"
     )
 
     const val LOG_GUIDE =

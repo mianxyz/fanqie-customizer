@@ -2,6 +2,96 @@
 
 版本号倒序排列。每条只记录可核对的改动，不把静态检查写成设备已验证。
 
+## 6.3 · 正式版，versionCode 148
+
+- **正式发布包（`6.3`，`versionCode 148`）：** 同步更新 `app/build.gradle.kts`、`README.md` 与本文件；产出 `pulp-6.3-148-release.apk`（`24,453,925` 字节，SHA-256 `D4BBB3EA2387EF6119161491A054081F00CA42E786222824C4390433A116B65B`，与 `6.2` 同签名证书 `d7768354ecc6ee3bd05a50950faf48aa5bd227a47a799d5f9f4579d6979ac833`），通过 `test.ps1`（88/88 Java + 11/11 Python）、`tools/check.py`、`check_selftest.py`（40/40）与 `check.py --packaged release`。
+- **补齐全部 10 个宿主版本适配（`LocalTtsHooks.kt`、`HostThemeHooks.kt`）：**
+  - `LocalTtsHooks.kt` 改为按签名与特征动态解析并补齐国内 `7.3.9.32–7.5.1.17` 与谷歌 `7.3.9.32–7.4.3.32` 候选类，平板 `HA2J3LSM` 谷歌 `7.4.3.32` 实测在线音色与实时字幕正常推进（无报错）。
+  - `HostThemeHooks.kt` 补齐全部 10 个版本的 KMP 配色表入口，并兼容 `7.5.1.17` 与国内 `7.4.1–7.4.9`／谷歌 `7.4.1–7.4.3` 两种颜色 SPI 包装结构（`7.3.9` 无独立 SPI 类，直接走配色表 Hook）。
+
+- **新增「本地书在线音色与字幕」开关（`功能 → 阅读与听书 → 自动阅读与听书`，默认关闭）：**
+  - 新增设置键 `local_book_online_tts`（默认 `false`，总计 **132 项**可见设置 = `97` 开关 + `35` 整型，导出同步键 **135** 项），开启后重启番茄生效；设置说明明确提示由番茄服务器联网合成。
+  - 新增 `LocalTtsHooks.kt`（接入 `ModuleHook.kt`）：
+    - 解锁宿主内置的本地书在线音色开关（`local_book_offline_tts_v573.showAiTone`、`local_book_tts_server_voice_config_683.isEnable` 与静态标志 `b`、`LocalBookSyncHelper` 判定），无需登录或手动云同步即可复用番茄自带的本地章节上传与流式在线 TTS 链路；离线音色列表完整保留。
+    - 放行本地书字幕界面检查（`CommonSubtitleProvider.d`、`KmpSubtitleListProvider.i`、`AudioMultiLineTtsSubtitleViewModel.e3`、`header.p0` 与字幕卡片状态），同时在请求入口保留离线音色判断。
+    - 拦截 `AndroidSubtitleDataSource.b` 直接从宿主 `obtainAudioTtsDepend().o(bookId, chapterId)`（兜底 `j27.w.c`）读取本地章节段落拼装 HTML（修复云端接口报错 `-4007 使用本地书的bookId或者chapterId加载章节内容`），并将 `AndroidSubtitleDataSource.e` 生成的 `df6.o.e` 标为 `true`（走宿主 `AudioTimePointReqType.local_book_tts` 与自带 ID 映射）；纯数字 ID 的在线书籍不受影响。
+  - 静态与打包校验：`.\test.ps1`（88/88 Java + 11/11 Python + `check.py` + `check_selftest.py` 40/40）、`assembleRelease`（`24,453,933` 字节，SHA-256 `57D0D65DF33CE0DDBFD75C4C23719A4CA7221F9F903D8573E4FE1C151EB1FF3D`）与 `check.py --packaged release` 全部通过；9 个非混淆目标类已核对国内 `7.3.9.32` 与 `7.5.1.17` 均存在。
+  - **修复本地书切音色后字幕同步慢／高亮强调色卡住及离线音色残留旧字幕（`LocalTtsHooks.kt`）：**
+    - 根因：① `PlayerSubtitleController#invokeSyncHighlight` 等入口未标 `isLocalBook=true`，导致向服务器发 `tts` 请求并返回 `101003 PARAM_INVALID`，随后宿主将该「章节＋音色」永久拉黑至重启；② 流式 TTS 偶发返回空句或 `0..0` 时间戳导致高亮卡死；③ 字幕面板 `PlayerSubtitlePanelCardViewModel$1$a.emit` 未检查离线音色，切回离线音色会残留上一音色的字幕与高亮。
+    - 修复：在 `ReaderTtsSyncServiceImpl.d`、旧版 `AudioSyncReaderCacheMgr.c`、`cache.e.call` 与 KMP `AudioSyncReaderCacheMgr.d/a/g/j` 统一补标 `isLocalBook=true`；对本地书 `cache.e$a.accept` 与 KMP 拉黑集合改用指数退避重试（`3s → 6s → 12s → 20s`）避免永久拉黑且不频繁刷接口；当流式返回空句或 `endTime <= startTime` 且内存已有整章时间轴时，按当前播放进度取对应单句兜底；在字幕卡片 `emit` 通过 `AudioConfigApi.getOfflineTtsConfig().offlineToneList` 识别离线音色，切到离线音色时清空旧字幕与高亮并显示「离线音色暂不支持字幕」。已移除全部临时诊断代码。
+  - 实机验证（`HA2J3LSM`，国内 `7.5.1.17`，未登录状态，`本地书 清冷少女的奈克瑟斯之旅` 第 1／2 章）：
+    - 诊断轮抓获修复后第 2 章 `满超音`（`tone=106`）`128ms`、`娇俏少女音`（`tone=100`）`238ms`、`第3章 满超音` `137ms` 均返回 `code=SUCCESS`（`120–139` 条时间轴），零拉黑、零 `PARAM_INVALID`；`成熟大叔音升级版`（`tone=74`）与 `王明军音`（`tone=105`）流式模式均正常按分句推进。
+    - 洁净最终包双帧对比复核（第 2 章）：`王明军音`（`03:35 → 03:42`）、`满超音`（`03:45 → 03:51`）高亮均随播放推进；切至 `成熟大叔离线版`（`03:22/09:24`）正确显示「离线音色暂不支持字幕」且无旧高亮残留；再切回 `满超音`（`03:26 → 03:33`）字幕正常恢复并推进；无临时诊断输出、无崩溃。
+  - 已知限制与未测范围：流式 TTS 刚切换或尚未合成完整音频时仍会按番茄服务器返回的短句节奏更新（约 1–2 秒切换延迟、单分句约 2–4 秒一跳）；未在阅读器里打开过的本地 `.epub` 章节因宿主 `j27.w.b` 仅支持 TXT 解析，暂会提示「字幕加载失败，请点击重试」；尚未实机复测 `ReaderActivity` 边听边读、下一章自动切换、GP 及旧版国内版实机。
+
+- **修复开启「自动阅读不中断（免广告）」后仍出现广告的问题（保留 `PrivilegeHooks.java` 基线锁与全部 10 份 `HostSymbolData` 指纹不变）：**
+  - 新增 `PrivilegeRules.kt` 与 `PrivilegeCompatHooks.kt`，将 `ModuleHook.kt` 的 `privilege` 组切换至 `PrivilegeCompatHooks`（`PrivilegeHooks.java` 原文件保留不动）。
+  - 修复旧 `PrivilegeHooks.java` 调用 `HostSymbols.matches(...)` 在全部 9 个非基线版本（国内 `7.4.1.32`~`7.5.1.17`、Play `7.3.9.32`~`7.4.3.32`）上注册数为 0 的缺陷（实机 LSPosed 日志曾记录 `Privilege hooks registered: 0`）。
+  - 修复 `PrivilegeManager.isBookAdFree(String)` 返回类型不匹配问题（该方法返回 `int`，非 0 表示免广告，现返回 `1` 而非 `Boolean.TRUE`）。
+  - 覆盖宿主直接查询自动阅读权益 ID 的链路：拦截 `PrivilegeManager.hasPrivilege(String)` / `getPrivilege(String)`（仅针对 `"6836977122288866051"` 返回 `isForever=1`、`leftTime=10年` 的 `PrivilegeInfoModel`）、`NsAdImpl.inspireAdDisable()`、`AutoReadingShowAd.get()`（构造 `(true, false)` 并校验字段顺序，对常见调用方执行 `deoptimize`）以及 `AdAutoReadPreAccumulateViewProvider.e()`。
+  - 新增 `tests/PrivilegeRulesTest.java`，覆盖开关矩阵、ID 边界、时间戳计算与源码安全守卫（禁止 `HostSymbols.matches` 回归、禁止挂钩 VIP／下载／离线／付费书权益）。
+  - 实机初测（`HA2J3LSM`，`com.dragon.read 7.5.1.17`）：冷启动 `2071ms`，`All hooks installed in 180ms`，`Hook group 'privilege' done in 9ms`，无异常报错；第 1 章开启自动阅读并翻至第 1 章末与第 3 章（`17/3217`），无广告弹窗、预攒时长条或插页广告。
+- **修复 GP `7.4.3.32` 书城下拉刷新后书卡文字区变纯白（磨砂玻璃模糊失效）的问题：**
+  - 根因：刷新时宿主复用同一 `AndroidComposeView` 与未带键的 `DrawablePainter`，新书卡重绘前旧书卡先截走新封面位图，新书卡首次绘制仅见到透明占位图且后续不再重新触发 `DrawablePainter.j`。
+  - 修复（`CardGlassHooks.java`）：为 `resolvePainterCard` 补充复用宿主下的活体卡片重定向、在封面源缺失时于 `drawCover` 订阅 `drawVersion`，并新增基于绘制序号的 `ownerPainters` 交接机制（仅在 `DrawablePainter.j` 实际接收新非占位封面时更新序号，确保新书卡当帧即可接管刚被旧卡截走的封面），同时更新 `tests/CardGlass616Test.java` 与 `tests/fixtures/baseline/CardGlassHooks.tsv`（原始基线指纹校验通过）。
+  - 校验与实机复测：`test.ps1`（86/86 Java + 11/11 Python + `check.py` + `check_selftest.py` 40/40）、`assembleRelease`（含 `lintVitalRelease`）与 `check.py --packaged release` 全部通过。平板 `HA2J3LSM` 覆盖安装实测：GP `7.4.3.32` 冷启动 `1262ms`、连续 6 次书城下拉刷新（共 21 张顶排书卡 + 滑屏后下排书卡）及国内版 `7.5.1.17` 冷启动 `1928ms` + 连续 2 次刷新均保持对应封面色彩的磨砂玻璃模糊，零纯白失效、零 `card error` 报错；测完已关闭「输出命中日志」。
+- **加固手机版书架「批量下载」按钮查找与重挂逻辑（`ShelfPanel.kt`）：**
+  - 修复原 `root.findViewById(filter)` 只取整窗首个 `dz2`/`full_genre_filter_entrance` 的缺陷：改为遍历全部匹配节点，优先选取可见节点，再检查其同级横向筛选栏及包裹型容器（覆盖 `res/h/d4i.xml` 的 `dmn`、`d4f.xml` 包裹层，避免被其他隐藏标签页里的同名节点截断；注：全部 7 个国内版 APK 中 `filter_layout` 均已混淆，原 `getIdentifier("filter_layout")` 返回 `0`）。
+  - 仅在书架专用容器（`NoInterceptCoordinatorLayout` / `BSFilterPanelLayout`）且跳过书单列表（`RecyclerView` / `RecyclerBookLayout`）范围内兜底匹配含「筛选」的横向 `LinearLayout`；同时在目标控件卸载时重新挂回布局监听，防止关闭全局玻璃时切回书架不再刷新挂载。
+  - 新增 `ShelfQueueTest` 断言覆盖容器白名单、书单排除与源码防回归；因当前无手机连接 ADB，手机端实机显示仍待用户复测确认。
+- **新增「自定义阅读页间距」与行距／段距调节（`功能 → 阅读与听书 → 阅读界面`）：**
+  - 新增 5 项设置（`reader_custom_layout` 开关默认关，`reader_margin_horizontal`／`reader_margin_vertical` 范围 `0–48dp` 默认 `0`，`reader_line_space` 范围 `70–220%` 默认 `100`，`reader_para_space` 范围 `0–300%` 默认 `100`），并附「恢复默认间距」按钮；全部 110 项设置（含历史旧键共 111 项同步键）均通过白名单校验与契约测试。
+  - 实现 `ReaderLayoutHooks.kt`：通过 `ReaderClient.getRectProvider()` 沿继承链查找并去重挂钩 `DefaultRectProvider` 的 `(int, int, int, h, h) -> h` 方法（无需硬编码混淆名，已核对国内 `7.3.9.32`／`7.5.1.17` 与 GP `7.4.3.32`），对称内缩页边距并保留最小宽高；上下滚动模式（`top == 0 && bottom == pageHeight`）跳过上下边距以防裁切。行距与段距通过 `TTEpubLayoutManager$Config.UpdateConfig` 按比例缩放并在 `finally` 中恢复原值防止复用叠加。暂不支持字距（宿主 `TTEpubLayoutConfig` 未开放该字段）。
+  - 校验与实机实测（`HA2J3LSM`，国内 `7.5.1.17`）：`test.ps1`（87/87 Java + 11/11 Python + `check.py` + `check_selftest.py` 40/40）、`assembleRelease`（含 `lintVitalRelease`）与 `check.py --packaged release` 全部通过；冷启动 `1616ms`。设置 `+37dp` 左右、`+29dp` 上下、`140%` 行距、`184%` 段距后像素实测（`2000×3200` 分页模式）：左边距 `128px → 224px`（`+96px`）、右边距 `129px → 226px`（`+97px`）、上边距 `117px → 203px`、下边距 `276px → 308px`、行距 `80–83px → 100–101px`、段距 `132–138px → 196px`，无裁切或重叠；「恢复默认间距」一键回到 `0dp / 0dp / 100% / 100%` 并已恢复默认关闭。上下滚动模式、双栏模式、曲面屏手机实机、GP 与旧版国内版实机尚未复测。
+- **新增「番茄主题色」调节（`主题 → 配色与主题 → 番茄主题色`）：**
+  - 原创 Pulp Miuix 界面（不照抄参考图）：`日间配色 / 夜间配色` 双段切换、实时微缩书城预览卡片（主色调／强调色／背景色／底栏色联动）、日间 6 组／夜间 5 组一键预设（含 4 圆点色卡）、四色圆角方块色块行，以及弹窗式调色工坊（原色→新色对比条、HEX 输入校验、`精选色板` 与 `自由调色` HSV 画布＋色相条、`恢复默认`）。
+  - 新增 9 项同步设置（`host_theme_enabled` 默认关 + 8 个 `-1..0xFFFFFF` 色彩键，共 119 项设置／120 项同步键），通过 `HostThemeRules.kt` 与 `HostThemeHooks.kt` 拦截番茄 `Resources`／`ColorStateList`／`ColorDrawable`、`SkinManager.changeSkinType`、`BottomTabBarLayout` 与 `Activity` 窗口状态栏／导航条／根底色（按亮度自动切换状态栏图标深浅，跳过阅读页纸张底色，开启玻璃底栏时保留透明玻璃质感）。
+  - 校验与实机实测（`HA2J3LSM`，国内 `7.5.1.17`）：`test.ps1`（88/88 Java + 11/11 Python）、`check.py`、`check_selftest.py`（40/40）、`assembleRelease` 与 `check.py --packaged release` 全部通过；冷启动 `1698ms`。应用日间「护眼青竹」（`#E7F0E9 / #2F7D5B / #F2F7F3 / #E8F1EA`）后像素实测：书城／书架／我的状态栏均变为 `[231, 240, 233]`，书城与书架背景均变为 `[242, 247, 243]`，书架「去登录 >」等原生强调文字转为 `#2F7D5B`，玻璃底栏保持透明质感，阅读页纸张底色保持原样。已知限制：「我的」页底部流底色与部分 Compose／网页卡片内橙字（如「书荒广场 >」「更新」角标）仍跟随番茄自带硬编码颜色；夜间模式实机切换、未开玻璃底栏时的实体底栏着色、GP 与旧版国内版实机尚未复测。
+- **扩展「番茄主题色」至「我的」／「赚钱」并新增「书荒广场」独立配色：**
+  - 新增 4 项可选色值设置（`host_theme_day_square_accent`／`bg` 与 `host_theme_night_square_accent`／`bg`，默认 `-1` 跟随主强调色／背景色；共 123 项设置／124 项同步键），在 `番茄主题色` 页增加「书荒广场独立配色（可选）」卡片并在微缩预览卡片左上直接联动预览。
+  - 在 `HostThemeHooks.kt` 补充两层拦截（零逐帧 `Paint` 挂钩）：① **KMP Compose 调色板代理**（`z56.c`／`x56.b`／`lu5.c`／`bt5.c` 与 SPI `a66.a#u()`，按 `sRGB` 打包色值安全重映射）；② **Lynx 节点与渐变拦截**（`LynxBaseUI.setBackgroundColor`、`BackgroundDrawable.setColor`、`BackgroundGradientLayer.setColorAndStop`、`UIText`／`FlattenUIText.setColor`），保留渐变明暗层次并避开错误红与金币黄；对 `BulletActivity`／`KmpCommunitySquareActivity` 与匹配 URL 的 `LynxView` 独立应用书荒广场配色。
+  - 校验与实机实测（`HA2J3LSM`，国内 `7.5.1.17`）：`test.ps1`（88/88 Java + 11/11 Python）、`check.py`、`check_selftest.py`（40/40）、`assembleRelease`（`23.24 MB`）与 `check.py --packaged release` 全部通过；冷启动 `1736ms`。以主色「护眼青竹」（`#2F7D5B`／`#F2F7F3`）搭配书荒广场独立蓝色（`#2D6EB5`／`#F3F6FA`）实测：
+    - **我的页**：整页背景由 `[246, 246, 246]` 变为 `[242, 247, 243]`（`#F2F7F3`），状态栏同步着色。
+    - **赚钱页**：背景变为 `[242, 247, 243]`，「去签到」「去领取」「领红包」「点击领 1909」等按钮与「去查看」文字均变为 `#2F7D5B`。
+    - **书荒广场独立页**：背景变为 `[243, 246, 250]`（`#F3F6FA`），「去发表」渐变按钮变为蓝色 `[55, 116, 183]`（与主界面绿色独立生效）。
+  - 已知局限：赚钱页顶部「登录后现金红包天天领」渐变横幅图与书城／我的卡片中由服务端／DSL 直传的小号橙字（如「拯救了 X 万人的书荒」「书荒广场 >」「更新」角标）仍保持原色；夜间模式、关闭玻璃底栏后的实体底栏着色、GP 与旧版国内版实机尚未复测。
+- **所有预设「主色调」默认改用透明状态栏（与原版默认一致）：**
+  - 日间 6 组与夜间 5 组预设的 `primary` 均设为 `COLOR_UNSET`（`-1`），并在「主色调」行、预设缩略圆点与调色弹窗中提供棋盘格「透明状态栏（与原版默认一致）」显式选项（同时修复透明主色调下微缩预览第二张封面变黑的细节）。
+  - `HostThemeHooks.kt` 在 `primary` 未设时直接保留 `Color.TRANSPARENT` 并关闭 `isStatusBarContrastEnforced`（不再回退为不透明 `bgRgb`），按页面底色亮度自动维持状态栏图标深浅。
+  - 平板实测（`HA2J3LSM`，国内 `7.5.1.17`，冷启动 `1626ms`）：启用「护眼青竹」后书城顶部状态栏与页面背景无缝融为 `[242, 247, 243]`（不再出现旧版 `[231, 240, 233]` 实色顶条），赚钱页状态栏完全透明透出顶部横幅；测完已恢复默认并关闭总开关。
+- **优化「番茄主题色」启动与滑动流畅度（`HostThemeHooks.kt`）：**
+  - 启动时将全部 13 项配置快照进基础类型字段并在未启用／无自定义色时直接早退；以事件驱动的 `refreshNightState()` 替代高频 `SkinManager.isNightMode()` 反射；改为直接替换 `a66.a.b` 静态字段并在 KMP `Proxy` 中按方法缓存返回值；玻璃底栏启用或未设底栏色时不再挂钩全局 `View.setBackgroundDrawable`；为 `remapBrandOrange` 增加有界缓存。
+  - 针对 `Resources` 热路径增加 `IntArray(4096)` 直接映射负缓存（消除非主题资源的装箱、`ConcurrentHashMap` 与 `ThreadLocal` 开销）；窗口背景不再在透明窗口上强制叠加多余的全屏 `ColorDrawable` 也不再重复调用 `decorView.setBackgroundColor`。
+  - 校验与实机前后对比（`HA2J3LSM`，国内 `7.5.1.17`，樱粉柔光 + 透明状态栏，`全局玻璃` 5/5 开启）：`test.ps1`（88/88 Java + 11/11 Python）、`check.py`、`check_selftest.py`（40/40）、`assembleRelease`（`24,372,003` 字节，SHA-256 `F80265C62F66FC44948C89F896C0E44F11F195D3DCCC770F2F1878465F7530E2`）与 `check.py --packaged release` 全部通过。
+    - **冷启动**：优化前 `1626ms` → 优化后稳态 `1335–1411ms`（关闭主题色基准 `1347–1498ms`）。
+    - **书城滑动掉帧（Android 汇总）**：优化前 `23.03%`（`35/152`，`p99=105ms`）→ 优化后 `5.14%–8.29%`（`p50=13–14ms`，`p90=18–20ms`，`GPU=12.75ms`），与同批关闭主题色连测 3 轮基准（`3.36%–6.34%`，`p50=14ms`，`p90=19ms`，`GPU=12.21–13.23ms`）接近。
+    - **我的页／赚钱页滑动**：开启后分别为 `7.29%`（`p50=11ms`，`p90=19ms`；关闭基准 `7.31%`，`p50=10ms`，`p90=19ms`）与 `1.59%`（`p50=9ms`，`p90=12ms`；关闭基准 `0.87%`，`p50=9ms`，`p90=11ms`）。
+    - 三页视觉效果（樱粉柔光 + 透明状态栏）复核正常，测完已恢复开关为关闭。未实机复测：夜间模式切换、未开玻璃底栏时的实体底栏、书荒广场独立页性能对比、GP 与旧版国内版。
+- **修复书城论坛文字海报帖子文字区未生效（纯白无磨砂模糊）的问题（`PostCardGlass.kt`）：**
+  - 根因（国内 `7.5.1.17` 实测布局 `res/h/b7n.xml`／`Le54/m2`／`Lo54/i`）：① 使用文字海报模板的帖子会隐藏原 `SimpleDraweeView` 封面图，改为在同级 `FrameLayout` 中异步挂载 `ComposeView` 海报，`PostCardGlass` 仅采样 `ImageView` 而忽略了该容器；② 此类卡片无左上角角标时 `StaggeredTagView` 监听节点为 `View.GONE`，原 `anchor.isShown` 判断会直接跳过整张卡片。
+  - 修复：在 `PostCardGlass.kt` 为 `single && cover != null` 卡片改为检查 `currentCard.isShown`，并在封面 `ImageView` 隐藏时回退采样同级全尺寸海报 `FrameLayout`（仅录制其底部 35% 到既有 `RenderNode` 缓存，附单次 `+220ms` 延迟补采以等待异步 `ComposeView` 首帧落绘，无持续重录）；`tests/PostCardGlassTest.java` 新增 `posterChildFits` 边界用例。
+  - 校验与实机前后对比（`HA2J3LSM`，国内 `7.5.1.17`）：`test.ps1`（88/88 Java + 11/11 Python）、`check.py`、`check_selftest.py`（40/40）、`assembleRelease`（`24,388,391` 字节，SHA-256 `8AD2710BD25A4F8AFCC5F8D8A8254DE51F1177F20936E053345A6EFBB5931134`）与 `check.py --packaged release` 全部通过；冷启动 `1491ms`，书城滑动掉帧 `7.01%`（`p50=14ms`，`p90=21ms`，`p99=44ms`）。修复前文字海报卡片（「对日本篇的想法」／「我比秦宪他爹还着急他结婚秦宪」）文字区为纯白 `(255, 255, 255)`；修复后（「关于新马甲思考2.0——依俺之见」，底图暖米 `(239, 227, 206)`）文字区呈暖米色磨砂模糊 `(243, 235, 225) → (247, 241, 232)`，无报错日志。夜间模式、GP 及旧版国内版实机尚未复测。
+- **修复 Compose 书卡／漫剧卡被纯灰加载占位底截胡导致文字区泛白灰的问题（`CardGlassHooks.java`）：**
+  - 根因（`HA2J3LSM`，国内 `7.5.1.17` 实测复现「亲妈改嫁厂长，妈宝女跟着享福啦2」）：2px 接缝像素分析显示顶部存在 `CardGlassHooks` 的 `0.75dp` 白色高光线 `(253, 253, 253)`，其下为 `(249, 249, 249) → (250, 250, 250)`（与 `0x52FFFFFF → 0x72FFFFFF` 叠在 `#F6F6F6` 纯灰底上完全吻合）；旧 `placeholderPixels` 仅拒绝 `RGB ≥ 248`，导致 `#F6F6F6`（`246`）纯灰占位图漏网并写入 `sourceCache`，覆盖不到真封面色。
+  - 修复：在不改动 `placeholderPixels` 契约的前提下新增 `neutralPlaceholderPixels(int[])`（拦截极低对比度且无彩度的浅灰/深灰占位图，覆盖 `#F6F6F6`／`#EBEBEB`／`#222222` 等加载占位底，不误伤浅色图文海报或彩色封面），同步更新 `tests/CardGlass616Test.java` 与 `tests/fixtures/baseline/CardGlassHooks.tsv`（原始历史指纹校验通过）。
+  - 校验与实机复测（`HA2J3LSM`，国内 `7.5.1.17`）：`test.ps1`（88/88 Java + 11/11 Python）、`check.py`、`check_selftest.py`（40/40）、`assembleRelease`（`24,388,388` 字节，SHA-256 `C59979A1ABB63F55FFE69C198B7CE033A13B886034042A0B9B54AED603D34A62`）与 `check.py --packaged release` 全部通过；冷启动 `1825ms`（装包后首次）；连滑及刷新后共扫描 25 屏零纯灰/纯白占位误锁，无报错日志。夜间模式与 GP 刷新复测尚未进行。
+- **根治 Compose 书卡／漫剧卡刷新后偶发丢失模糊底图（露出 `#F6F6F6` 灰底）并顺带降低书城滚动 GPU 开销（`CardGlassHooks.java`）：**
+  - 根因（`HA2J3LSM`，国内 `7.5.1.17` 实测复现「仙界归来」「三年后，我含泪继承了一千亿」）：1px 接缝像素均为 `0.75dp` 白色高光线 `(253, 253, 253) → (252, 252, 252)`，其下为 `(249, 249, 249) → (250, 250, 250)`（与 `0x52FFFFFF → 0x72FFFFFF` 直接叠在 `#F6F6F6` 页面灰底上完全吻合），且打开命中日志连刷 40 余屏未见接受 `#F6F6F6` 源图——说明嵌套在 `ComposeView` 内的 `RenderNode + RenderEffect` 偶发空绘；同时顺带补拦底部 35% 透明的封面（`(average >>> 24) < 96`）并放宽纯灰水印占位容差（`maxV - minV <= 48`、`minV >= 180 || maxV <= 88`）。
+  - 修复：将 `CardGlassHooks.java` 的文字区模糊底图改为复用既有高斯模糊算法生成紧凑缓存位图（`≤64×24`）并以 `canvas.drawBitmap` 直接绘制，避免嵌套 `RenderNode` 丢图层并免除每帧 GPU 模糊着色开销；同步更新 `tests/CardGlass616Test.java` 与 `tests/fixtures/baseline/CardGlassHooks.tsv`（原始历史指纹校验通过）。
+  - 校验与实机复测（`HA2J3LSM`，国内 `7.5.1.17`）：`test.ps1`（88/88 Java + 11/11 Python）、`check.py`、`check_selftest.py`（40/40）、`assembleRelease`（`24,388,400` 字节，SHA-256 `D8FCFA51CD6042E28E8BE60156B4A2A982425EACF0309D0B8E3363B09AE8B549`）与 `check.py --packaged release` 全部通过；冷启动 `1676ms`；已关回「输出命中日志」。连续 3 次「确认刷新」＋ 12 屏快滑扫描 **`0/12`** 屏出现纯灰底，无报错日志；书城滚动帧率明显改善：掉帧 `4.24%`（原 `5.14%–8.29%`）、`p50=11ms`（原 `14ms`）、`p99=23ms`（原 `31–46ms`）、`GPU p50=4ms`（原 `6–7ms`）。未实机复测：夜间模式与 GP 版刷新复测。
+- **补全书城带播放量视频帖子卡片（`res/h/b8v.xml`）文字区磨砂模糊（`PostCardGlass.kt`）：**
+  - 根因（`HA2J3LSM`，国内 `7.5.1.17` 实测复现「一位穿越者，成了律者打败了『神』重塑世界，却又失去了一切」／`1.6万播放`）：该布局中 `StaggeredTagView` 监听节点直接挂在根 `ImpressionConstraintLayout` 下（不在封面 `FrameLayout` 内），原 `bindSingleCard()` 的 `box → root → list` 层级判断直接跳过。
+  - 修复：在 `PostCardGlass.kt` 新增 `bindVideoCard()` 与 `videoShape(...)`（匹配根 `ImpressionConstraintLayout` 下含单个 `SimpleDraweeView` 的封面 `FrameLayout`、`ScaleTextView`/`ScaleBDTextView` 标题与 `NameWithQualityLayout` 作者行，零混淆名依赖），`tests/PostCardGlassTest.java` 新增 4 条边界用例。
+  - 校验与实机前后对比（`HA2J3LSM`，国内 `7.5.1.17`）：`test.ps1`（88/88 Java + 11/11 Python）、`check.py`、`check_selftest.py`（40/40）、`assembleRelease`（`24,388,387` 字节，SHA-256 `D8815EF5FB059A9171E8C8426A3ECF961E05818A3FFDC59C7F2BB8BB6B712F97`）与 `check.py --packaged release` 全部通过；冷启动 `1642ms`。复测命中的同一视频帖卡片（「一位穿越者……」，`27万播放`）：文字区由修复前纯白 `(255, 255, 255)` 变为随封面着色的深灰磨砂模糊 `(146, 135, 133) → (160, 146, 139) → (148, 148, 148)`，无报错日志。夜间模式、GP 及旧版国内版实机尚未复测。
+- **升级「推荐榜外观」三风格玻璃与调试参数，并重构解耦「全局玻璃」选项（`RankGlassStyle.kt`、`NativeCoverGlass.java`、`GlobalGlassSurfaces.java`、`BookmallBusinessConfig.kt`、`Spec.kt`、`Pages.kt`、`ConfigBridge.kt`）：**
+  - **推荐榜三种玻璃风格与调试项**：将 `极光氛围`／`书封取色`（默认）／`晶透液态` 做成「推荐榜外观 → 玻璃风格」实时切换选项（不重启番茄即生效），并新增 `圆角大小`（`0–32dp`，默认 `16`）、`白雾遮罩浓度`（`0–95%`，默认 `55`）、`书封晕染强度`（`12–64dp`，默认 `40`，仅书封取色）、`书封色彩饱和度`（`60–220%`，默认 `160`，仅书封取色）、`高光描边强度`（`0–100%`，默认 `65`）、`顶部光泽亮度`（`0–100%`，默认 `60`）与「恢复默认外观参数」，同时将自定义底图独立归入「自定义底图」分组。修复从后台切回番茄时 `RenderNode` 离屏缓存被回收可能导致「书封取色」短暂退回素底的问题。
+  - **「全局玻璃」解耦、精简与新增参数**：彻底解耦 `glass_global_panels` 对推荐榜的影响（关闭「页面面板与弹窗玻璃」不影响推荐榜玻璃，关闭「启用推荐榜玻璃背景」干净恢复原版白底）；将原有重复的「书城液态」「我的液态」两个开关从界面移除（保留为隐藏旧键以便自动迁移与备份兼容）并合并为统一的「组件材质」（`磨砂 / 液态`），开关由 5 项精简为 3 项，同时新增「面板雾面浓度」（`10–95%`，默认 `55`）、「面板模糊强度」（`轻 / 标准 / 强`，默认 `标准`）及「恢复默认玻璃参数」。全模块共 **131 项可见设置**（`96` 布尔开关 + `35` 整型参数；含 `3` 个隐藏兼容旧键共 `134` 项同步键），`README.md` 与全部契约测试已同步更新，两份基线锁 `.tsv` 原始历史指纹校验通过。
+  - **校验与实机复测（`HA2J3LSM`，国内 `7.5.1.17`）**：`test.ps1`（88/88 Java + 11/11 Python）、`check.py`、`check_selftest.py`（40/40）与 `check.py --packaged release` 全部通过；最新测试包 `D:\FQMK\release\pulp-6.2.1-147-release.apk`（`23.29 MB`，SHA-256 `6D061C0F54FA75D7B02D808FABCC824F5E04E1A14C3F620E6F1F023E2CF8F837`）。实测确认旧「液态」偏好已自动迁移至 `组件材质 = 液态`，三种风格不重启番茄实时切换生效，关闭「页面面板与弹窗玻璃」时推荐榜玻璃完整保留（pixel 采样一致），关闭「启用推荐榜玻璃背景」可干净恢复白底；冷启动 `1564–1734ms`，连续 3 次在设置与番茄间往返切换「书封取色」零退回素底（RGB 色差值恒为 `54`）。未实机复测：夜间模式、自定义推荐榜底图、各调试滑块极值截图、连续滚动帧率及 GP 版。
+- **修复打开搜索框后书城上方颜色异常，以及「我的」页 KMP 搜索框玻璃未生效（`GlobalGlassSurfaces.java`）：**
+  - **书城上方颜色异常**：`CN 7.5.1.17` 的 `BookstoreHeaderBgView` 位于 `fa_`（`ffr`）父容器外侧同级节点，原 `discoveryCandidates` 未遍历该同级分支导致 `hookNativeTop` 未接管，显示搜索框后暴露出暖桃 `(247,241,234)` 至浅绿 `(237,248,238)` 原生顶部背景；现于命中 `fa_` 时向上两层扫描同级 `BookstoreHeaderBgView` 与 `e3e`，恢复统一 `#F6F6F6` 底色。
+  - **「我的」页搜索框玻璃未生效**：`CN 7.5.1.17` 的 `KmpFanqieMineFragment` 改为纯 KMP Compose（移除旧 `g64` 包装视图），`SearchWordDisplayViewKMP` 的 `on3.e.j` 绘制钩子因 `searchOwnerSurfaces` / `searchScope` 为空而退回纯白底；现于 `AndroidComposeView.dispatchDraw` 记录宿主并在命中时按尺寸自动绑定并缓存独立 `mine` 搜索玻璃表面（`8dp` 圆角，跟随「组件材质／雾面／模糊」），并抽出 `rebuildNode` 让静态搜索框首帧在切页触控后立即完成录制（保留非搜索面板的 `ScrollWorkGate` 保护与 `ClosingPerformanceTest` 契约）。
+  - **校验与实机复测（`HA2J3LSM`，国内 `7.5.1.17`）**：`test.ps1`（88/88 Java + 11/11 Python）、`check.py`、`check_selftest.py`（40/40）、`assembleRelease`、`check.py --packaged release` 及 `GlobalGlassSurfaces.tsv` 原始指纹校验全部通过；测试包 `D:\FQMK\release\pulp-6.2.1-147-release.apk`（`23.29 MB`，SHA-256 `4C9E133301C8A48113340F9938831270F2AAE958C124160A718501B30A9BCDF3`）。实测修复后书城顶部统一为 `#F6F6F6`（`y=10/80` 全列均为 `(246,246,246)`），「我的」页搜索框呈现与书城搜索框一致的液态玻璃描边与高光（`y=92: (219,220,220)`、`y=94: (254,254,254)`、`y=140: (246,246,247)`、`y=191: (220,220,220)`）。未实机复测：夜间模式、磨砂材质切换、GP 版及旧版国内版。
+
 ## 6.2 · 正式版，versionCode 146
 
 - **性能优化（不改动任何 `baseline/*.tsv` 历史校验文件，零符号表变更）：**

@@ -30,7 +30,7 @@ public final class SettingsUi600Test {
             check(icons.contains("val " + name + ": ImageVector"), "icon exists: " + name);
             count++;
         }
-        check(count == 19, "all 19 reachable categories inspected: " + count);
+        check(count == 20, "all 20 reachable categories inspected: " + count);
         Matcher paths = Pattern.compile("categoryOutline\\(\"(\\w+)\", \"([^\"]+)\"\\)").matcher(icons);
         Set<String> shapes = new HashSet<>();
         int outlines = 0;

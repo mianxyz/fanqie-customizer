@@ -262,7 +262,7 @@ class ModuleHook : XposedModule() {
                 " top=${on("glass_top_bar")}" +
                 " search=${on("hide_search_bar")}" +
                 " refresh=${on("refresh_confirm")}" +
-                " listen=${on("unlimited_listen")} autoread=${on("unlimited_autoread")}"
+                " listen=${on("unlimited_listen")} autoread=${on("unlimited_autoread")} localTts=${on(LocalTtsHooks.KEY_SETTING)}"
         )
         logMessage(
             "Bar params: alpha=${intValue("glass_bar_alpha")}" +
@@ -376,6 +376,7 @@ class ModuleHook : XposedModule() {
         }
         val businessHost = object : FeatureHooks.Host {
             override fun on(key: String): Boolean = businessOn(key)
+            override fun intValue(key: String): Int = businessConfig.intValue(key) ?: this@ModuleHook.intValue(key)
             override fun log(text: String) = logMessage(text)
             override fun forceHide(view: View, reason: String) = host.forceHide(view, reason)
             override fun dataChanged() = host.dataChanged()
@@ -395,7 +396,22 @@ class ModuleHook : XposedModule() {
         }
         installQuietly("privilege") {
             if (on("unlimited_listen") || on("unlimited_autoread") || on("hide_reader_ads")) {
-                PrivilegeHooks(this, host, context.classLoader).install()
+                PrivilegeCompatHooks(this, host, context.classLoader).install()
+            }
+        }
+        installQuietly("local-tts") {
+            if (on(LocalTtsHooks.KEY_SETTING)) {
+                LocalTtsHooks(this, host, context.classLoader).install()
+            }
+        }
+        installQuietly("reader-layout") {
+            if (on("reader_custom_layout")) {
+                ReaderLayoutHooks(this, host, context.classLoader, context).install()
+            }
+        }
+        installQuietly("host-theme") {
+            if (on(HostThemeRules.ENABLED_KEY)) {
+                HostThemeHooks(this, host, context.classLoader).install(app)
             }
         }
         installQuietly("widget") {

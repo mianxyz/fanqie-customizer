@@ -38,6 +38,11 @@ class ConfigBridge(context: Context) {
         state.putAll(defaultState())
         state.putAll(saved.flags)
         ints.putAll(saved.ints)
+        if (!prefs.contains("glass_global_material") &&
+            (saved.flags["glass_global_store_liquid"] == true || saved.flags["glass_global_mine_liquid"] == true)
+        ) {
+            ints["glass_global_material"] = 1
+        }
     }
 
     private fun defaultState(): Map<String, Boolean> =
@@ -69,11 +74,15 @@ class ConfigBridge(context: Context) {
         val editor = prefs.edit()
         for ((key, value) in changes) editor.putInt(key, value)
         val migrateDocked = "glass_bar_style" in changes && legacyDocked
+        val legacyLiquid = state["glass_global_store_liquid"] == true || state["glass_global_mine_liquid"] == true
+        val migrateLiquid = "glass_global_material" in changes && legacyLiquid
         if (migrateDocked) editor.putBoolean("glass_bottom_bar_floating", true).putBoolean("glass_bottom_bar_docked", false)
+        if (migrateLiquid) editor.putBoolean("glass_global_store_liquid", false).putBoolean("glass_global_mine_liquid", false)
         val ok = editor.commit()
         if (ok) Snapshot.withMutableSnapshot {
             ints.putAll(changes)
             if (migrateDocked) { state["glass_bottom_bar_floating"] = true; state["glass_bottom_bar_docked"] = false }
+            if (migrateLiquid) { state["glass_global_store_liquid"] = false; state["glass_global_mine_liquid"] = false }
         }
         if (ok) settingsApp?.sync()
         return ok

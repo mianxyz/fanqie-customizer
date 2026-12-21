@@ -264,6 +264,10 @@ fun FeatureDetailScreen(
         BarSettings(category, bridge, padding, onToggle)
         return
     }
+    if (category.id == "host_theme") {
+        HostThemeSettings(category, bridge, padding, onToggle)
+        return
+    }
     val allowBulk = category.id !in BULK_EXCLUDED_CATEGORIES &&
         category.toggles.size >= 2 &&
         category.toggles.none { it.enabledWhen != null || Catalog.mutexOf(it.key).isNotEmpty() }
@@ -273,6 +277,73 @@ fun FeatureDetailScreen(
     val keys = remember(category.id) { category.toggles.map { it.key } }
     LazyColumn(modifier = Modifier.fillMaxSize(), contentPadding = padding) {
         item { ToggleGroup(category, bridge, onToggle) }
+        if (category.sliders.isNotEmpty()) {
+            item {
+                val context = LocalContext.current
+                val slidersEnabled = when (category.id) {
+                    "reader" -> bridge.get("reader_custom_layout")
+                    "global_glass" -> bridge.get("glass_global_enabled")
+                    "rank" -> bridge.get("glass_global_enabled") && bridge.get("glass_global_rank_cover")
+                    else -> true
+                }
+                val rankStyle = if (category.id == "rank") bridge.getInt("glass_rank_style") else -1
+                val sliderDefaults = remember(category.id) { category.sliders.associate { it.key to Rules.intDefault(it.key) } }
+                val sectionTitle = when (category.id) {
+                    "reader" -> "阅读页间距与排版（重启番茄生效）"
+                    "global_glass" -> "全局玻璃参数"
+                    "rank" -> "外观与调试参数"
+                    else -> "参数调节"
+                }
+                Section(sectionTitle) {
+                    category.sliders.forEach { s ->
+                        val rowEnabled = slidersEnabled && (
+                            (s.key != "glass_rank_blur" && s.key != "glass_rank_saturation") || rankStyle == 1
+                            )
+                        SliderRow(
+                            spec = s,
+                            value = bridge.getInt(s.key),
+                            onPreview = {},
+                            onChange = { next ->
+                                bridge.setInt(s.key, next).also {
+                                    if (!it) android.widget.Toast.makeText(context, "保存失败，请重试", android.widget.Toast.LENGTH_SHORT).show()
+                                }
+                            },
+                            enabled = rowEnabled,
+                        )
+                    }
+                    if (category.id == "reader" || category.id == "global_glass" || category.id == "rank") {
+                        val resetTitle = when (category.id) {
+                            "reader" -> "恢复默认间距"
+                            "global_glass" -> "恢复默认玻璃参数"
+                            else -> "恢复默认外观参数"
+                        }
+                        val resetSummary = when (category.id) {
+                            "reader" -> "将页边距、行距与段距重置为默认（不关闭开关）"
+                            "global_glass" -> "将组件材质、雾面浓度与模糊强度重置为默认（不关闭开关）"
+                            else -> "将风格、圆角、白雾、晕染、饱和度、描边与光泽重置为默认（不关闭开关）"
+                        }
+                        val resetToast = if (category.id == "reader") "已恢复默认间距，重启番茄后生效" else "已恢复默认参数"
+                        ArrowPreference(
+                            title = resetTitle,
+                            summary = resetSummary,
+                            enabled = slidersEnabled,
+                            onClick = {
+                                val ok = bridge.setInts(sliderDefaults)
+                                val msg = if (ok) resetToast else "重置失败，请重试"
+                                android.widget.Toast.makeText(context, msg, android.widget.Toast.LENGTH_SHORT).show()
+                            },
+                        )
+                    }
+                }
+            }
+        }
+        if (category.id == "rank") {
+            item {
+                Section("自定义底图") {
+                    RankImageActions(bridge.get("glass_global_enabled") && bridge.get("glass_global_rank_cover"))
+                }
+            }
+        }
         if (localPrefs != null || allowBulk) {
             item {
                 Section {
@@ -308,7 +379,6 @@ private fun ToggleGroup(
     Section("${category.blurb}  已开启 $count / ${category.toggles.size}$extra") {
         category.toggles.forEach { t ->
             Setting(t, bridge, onToggle, glassEnabled)
-            if (t.key == "glass_global_rank_cover") RankImageActions(bridge.get("glass_global_enabled"))
         }
     }
 }
@@ -440,7 +510,7 @@ private fun SliderRow(
     spec: SliderSpec, value: Int, onPreview: (Int) -> Unit, onChange: (Int) -> Boolean, enabled: Boolean,
 ) {
     if (spec.options.isNotEmpty()) {
-        BasicComponent(title = spec.title, enabled = enabled, bottomAction = {
+        BasicComponent(title = spec.title, summary = spec.description, enabled = enabled, bottomAction = {
             if (enabled) {
                 TabRowWithContour(spec.options, value.coerceIn(spec.options.indices), { onChange(it) })
             } else {

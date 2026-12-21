@@ -14,7 +14,7 @@ public final class VisualReuse600Test {
  ok(g.contains("rankPanel&&node!=null&&node.hasDisplayList()"),"busy reuses display list");
  ok(b.contains("v.getOverlay().add(fade)")&&b.contains("v.getOverlay().remove(fade)"),"decoration-only reversible overlay");
  ok(b.contains("GlobalGlassSurfaces.storeBackdropColor")&&b.contains("0f,.333333f,.666667f,1f")&&b.contains("0xBF000000,next}"),"smooth terminal page-color gradient");
- ok(Rules.allSettingKeys().length==106,"106 keys frozen");
+ ok(Rules.allSettingKeys().length==135,"135 keys frozen");
  System.out.println("VisualReuse600Test passed (cache lifecycle/background guard/top edge structure)");
  }
 }

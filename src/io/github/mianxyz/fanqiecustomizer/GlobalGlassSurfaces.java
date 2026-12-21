@@ -30,10 +30,12 @@ final class GlobalGlassSurfaces {
     private final Map<Activity,Boolean> resumed=new WeakHashMap<>();
     private final Set<String> logged=new HashSet<>();
     private final ThreadLocal<Surface> searchScope=new ThreadLocal<>();
+    private final ThreadLocal<View> currentComposeHost=new ThreadLocal<>();
     private final ThreadLocal<Object> searchComposition=new ThreadLocal<>();
     private final WeakIdentityTable<Object,Object> searchPainterOwners=new WeakIdentityTable<>();
     private final WeakIdentityTable<Object,Surface> searchPainterSurfaces=new WeakIdentityTable<>();
     private final WeakIdentityTable<Object,Surface> searchOwnerSurfaces=new WeakIdentityTable<>();
+    private final Set<Surface> extraSearchSurfaces=Collections.newSetFromMap(new WeakHashMap<Surface,Boolean>());
     private Object searchDrawVersion;private Method searchStateRead,searchStateWrite;private int searchRevision;
     private boolean installed, ticking, searchInstalled, observing;
     private boolean surfaceGuardInstalled;
@@ -54,7 +56,7 @@ final class GlobalGlassSurfaces {
     static boolean panels(){GlobalGlassSurfaces g=singleton;return g!=null&&g.enabled()&&g.host.on("glass_global_panels");}
     static boolean debugEnabled(){GlobalGlassSurfaces g=singleton;return g!=null&&g.host.on("debug");}
     boolean cardText(){return enabled()&&host.on("glass_global_card_text");}
-    boolean rankCover(){return panels()&&host.on("glass_global_rank_cover");}
+    boolean rankCover(){return enabled()&&host.on("glass_global_rank_cover");}
     void logIssue(String text){if(logged.add("issue:"+text))host.log("GlobalGlass skipped: "+text);}
     void logApplied(String kind){if(logged.add(kind))host.log("GlobalGlass applied: "+kind);}
     void install(Application app){
@@ -78,14 +80,17 @@ final class GlobalGlassSurfaces {
     static void pageChanged(){GlobalGlassSurfaces g=singleton;if(g==null)return;g.main.post(()->{for(Activity a:new ArrayList<>(g.resumed.keySet()))if(a!=null)g.queueDiscovery(a);});}
     static void configurationChanged(){GlobalGlassSurfaces g=singleton;if(g==null)return;g.main.post(()->{
         if(!g.installed&&g.application!=null)g.install(g.application);
-        if(!g.enabled())RankEdgeGlass.restoreRoot(null);
+        if(!g.enabled()){g.restoreRanks(null);RankEdgeGlass.restoreRoot(null);}
         if(g.panels()&&!g.searchInstalled){g.searchInstalled=true;g.installSearchPainter();}
         if(g.cardText()&&g.cards==null){g.cards=new CardGlassHooks(g.module,g.loader);g.cards.install();}
         for(Activity a:new ArrayList<>(g.resumed.keySet()))if(a!=null)g.queueDiscovery(a);
         if(g.cards!=null)g.cards.invalidateAll();
-        if(!panels()){g.restoreRanks(null);for(View v:new ArrayList<>(g.surfaces.keySet()))g.restore(v);}
-        if(panels()&&g.rankCover()){for(Map.Entry<View,Surface> e:new ArrayList<>(g.surfaces.entrySet()))if(e.getValue().rankPanel)g.restore(e.getKey());}
-        else for(Surface s:new ArrayList<>(g.surfaces.values()))s.dirty=true;
+        if(!panels()){for(View v:new ArrayList<>(g.surfaces.keySet()))g.restore(v);for(Surface s:new ArrayList<>(g.extraSearchSurfaces))s.alive=false;g.extraSearchSurfaces.clear();}
+        if(g.rankCover()){for(Map.Entry<View,Surface> e:new ArrayList<>(g.surfaces.entrySet()))if(e.getValue().rankPanel)g.restore(e.getKey());}
+        else {g.restoreRanks(null);}
+        for(Surface s:new ArrayList<>(g.surfaces.values()))s.dirty=true;
+        for(Surface s:new ArrayList<>(g.extraSearchSurfaces))s.dirty=true;
+        NativeCoverGlass.settingsChanged();
         g.topLayersDirty=true;
         g.startTick();
     });}
@@ -120,7 +125,8 @@ final class GlobalGlassSurfaces {
             boolean cardEnabled=cardText();if(cards!=null&&lastCardEnabled!=cardEnabled){lastCardEnabled=cardEnabled;cards.invalidateAll();}
             if(!rankEqual())restoreRankLayouts(null);
 
-            if(!panels()){restoreRanks(null);for(View v:new ArrayList<>(surfaces.keySet()))restore(v);}
+            if(!rankCover())restoreRanks(null);
+            if(!panels()){for(View v:new ArrayList<>(surfaces.keySet()))restore(v);}
             else {
 
                 for(View v:new ArrayList<>(surfaces.keySet())){
@@ -128,6 +134,11 @@ final class GlobalGlassSurfaces {
                     if(s.rankPanel&&rankCover())restore(v);
                     else if(!v.isAttachedToWindow()){if(!s.rankPanel)restore(v);}
                     else if(v.isShown()&&s.dirty&&!ScrollWorkGate.busy(v)){s.night="drama".equals(s.kind)||night(v.getContext());if(s.search)invalidateSearch(v);else v.invalidate();}
+                }
+                for(Surface s:new ArrayList<>(extraSearchSurfaces)){
+                    View v=s.owner.get();
+                    if(v==null||!v.isAttachedToWindow()){s.alive=false;s.release();extraSearchSurfaces.remove(s);}
+                    else if(v.isShown()&&s.dirty&&!ScrollWorkGate.busy(v)){s.night=night(v.getContext());invalidateSearch(v);}
                 }
             }
         }catch(Throwable e){logIssue("update "+e.getClass().getSimpleName());}
@@ -157,6 +168,7 @@ final class GlobalGlassSurfaces {
             if("g64".equals(name)&&HostSymbols.name("androidx.compose.ui.platform.ComposeView").equals(cls)&&ancestorId(v,"ixt")&&ancestorId(v,"g5o"))
                 attach(v,LIGHT,"mine",8f*dp(v),true);
             if(HostSymbols.name("com.dragon.read.component.biz.impl.bookmall.widge.BookstoreHeaderBgView").equals(cls))discoverNativeTop(v);
+            if("fa_".equals(name)){ViewParent p=v.getParent();if(p instanceof ViewGroup)inspectHeaderSiblings((ViewGroup)p,0);}
             if(HostSymbols.name("ke4.n0").equals(cls)&&ancestorId(v,"dp0")&&v.getParent() instanceof View&&"ti".equals(idName((View)v.getParent())))
                 attach(v,MEDIUM,"mine",radius(v,8f*dp(v)),false);
             if("c76".equals(name)&&v instanceof ViewGroup&&cls.endsWith("BookShelfReadTimeBarView")&&shelfAncestor(v))
@@ -180,8 +192,8 @@ final class GlobalGlassSurfaces {
                     RankEdgeGlass.update(panel,enabled(),host.on("glass_rank_edge_feather"));
                     if(rankEqual()){rankLayouts.add(panel);RankLayoutFix.update(panel,true);}
                     else if(rankLayouts.remove(panel))RankLayoutFix.restore(panel);
-                    if(panels()&&host.on("glass_global_rank_cover")){restore(panel);rankPanels.add(panel);NativeCoverGlass.update(panel,true,night(panel.getContext()));}
-                    else {NativeCoverGlass.restore(panel);rankPanels.remove(panel);Surface cached=attach(panel,MEDIUM,"bookstore",21f,false);if(cached!=null)cached.rankPanel=true;}
+                    if(enabled()&&host.on("glass_global_rank_cover")){restore(panel);rankPanels.add(panel);NativeCoverGlass.update(panel,true,night(panel.getContext()));}
+                    else {NativeCoverGlass.restore(panel);rankPanels.remove(panel);restore(panel);}
                 }
             }
             if("b2q".equals(name)&&v instanceof android.widget.FrameLayout&&ancestorId(v,"ixs")&&v.getParent() instanceof View&&"hlg".equals(idName((View)v.getParent()))){
@@ -212,6 +224,15 @@ final class GlobalGlassSurfaces {
         }return false;
     }
     private static final String STORE_HEADER="com.dragon.read.component.biz.impl.bookmall.widge.BookstoreHeaderBgView";
+    private void inspectHeaderSiblings(ViewGroup group,int depth){
+        if(depth>2||group==null)return;
+        for(int i=0;i<group.getChildCount();i++){
+            View child=group.getChildAt(i);
+            if(HostSymbols.name(STORE_HEADER).equals(child.getClass().getName()))discoverNativeTop(child);
+            else if("e3e".equals(idName(child))&&HostSymbols.name("com.facebook.drawee.view.SimpleDraweeView").equals(child.getClass().getName()))sampleNativeTop(child);
+        }
+        if(group.getParent() instanceof ViewGroup)inspectHeaderSiblings((ViewGroup)group.getParent(),depth+1);
+    }
     private static final class TopLayer {boolean pixels,headerTree;String signature,pendingSignature;}
     private void discoverNativeTop(View header){
         for(View child:descendants(header)){
@@ -352,6 +373,7 @@ final class GlobalGlassSurfaces {
         restoreRankLayouts(root);
         restoreRanks(root);RankEdgeGlass.restoreRoot(root);
         for(View v:new ArrayList<>(surfaces.keySet()))if(v!=null&&(v.getRootView()==root||surfaces.get(v).root.get()==root))restore(v);
+        for(Surface s:new ArrayList<>(extraSearchSurfaces))if(s.root.get()==root){s.alive=false;s.release();extraSearchSurfaces.remove(s);}
         for(View v:new ArrayList<>(nativeTopLayers.keySet()))if(v!=null&&v.getRootView()==root){nativeTopLayers.remove(v);v.invalidate();}
     }
     private void restore(View v){
@@ -518,7 +540,7 @@ final class GlobalGlassSurfaces {
         try{
             Class<?> compose=HostSymbols.type("androidx.compose.ui.platform.AndroidComposeView",loader);
             Method dispatch=compose.getDeclaredMethod(HostSymbols.methodName(compose,"dispatchDraw"),Canvas.class);
-            module.hook(dispatch).intercept(chain->{Surface s=scopedSearch(chain.getThisObject()),previous=searchScope.get();if(s!=null&&panels())searchScope.set(s);try{return chain.proceed();}finally{if(previous==null)searchScope.remove();else searchScope.set(previous);}});
+            module.hook(dispatch).intercept(chain->{View composeView=chain.getThisObject() instanceof View?(View)chain.getThisObject():null;Surface s=scopedSearch(composeView),previous=searchScope.get();View previousHost=currentComposeHost.get();if(composeView!=null&&panels())currentComposeHost.set(composeView);if(s!=null&&panels())searchScope.set(s);try{return chain.proceed();}finally{if(previousHost==null)currentComposeHost.remove();else currentComposeHost.set(previousHost);if(previous==null)searchScope.remove();else searchScope.set(previous);}});
         }catch(Throwable e){logIssue("search hook androidx.compose.ui.platform.AndroidComposeView.dispatchDraw(android.graphics.Canvas): "+e);}
         try{
             if(!searchSymbolPreflight())return;
@@ -560,7 +582,22 @@ final class GlobalGlassSurfaces {
                 Object kmp=searchPainterOwners.get(chain.getThisObject());
                 Surface bound=kmp==null?searchPainterSurfaces.get(chain.getThisObject()):searchOwnerSurfaces.get(kmp),s=bound!=null&&bound.alive?bound:searchScope.get();
                 if(kmp!=null||s!=null)try{if(searchDrawVersion!=null)searchStateRead.invoke(searchDrawVersion);}catch(Throwable e){logIssue("search state read "+e);}
-                if(s==null||!panels()||!s.alive)return chain.proceed();
+                if(!panels())return chain.proceed();
+                if(s==null&&kmp!=null){
+                    try{
+                        View hostView=currentComposeHost.get();
+                        Object ds=chain.getArg(0);long packed=((Number)size.invoke(ds)).longValue();
+                        float w=Float.intBitsToFloat((int)(packed>>>32)),h=Float.intBitsToFloat((int)packed);
+                        if(hostView!=null&&hostView.isAttachedToWindow()&&hostView.isShown()&&Float.isFinite(w)&&Float.isFinite(h)&&w>=hostView.getWidth()*0.3f&&h>=24f*dp(hostView)&&h<=72f*dp(hostView)){
+                            Surface kmpSurface=new Surface(hostView,LIGHT,"mine",8f*dp(hostView),true,false);
+                            extraSearchSurfaces.add(kmpSurface);
+                            searchOwnerSurfaces.put(kmp,kmpSurface);
+                            s=kmpSurface;
+                            logApplied("mine kmp search glass bound");
+                        }
+                    }catch(Throwable e){logIssue("mine kmp search bind "+e);}
+                }
+                if(s==null||!s.alive)return chain.proceed();
                 try{
                     Object first=f.get(chain.getThisObject()),second=g.get(chain.getThisObject());
                     if(first==null||second==null||first.getClass()!=color||second.getClass()!=color)return chain.proceed();
@@ -597,8 +634,9 @@ final class GlobalGlassSurfaces {
         final LiquidGlassRenderer liquid=new LiquidGlassRenderer(message->host.log("GlobalGlass "+message));
         boolean wantsLiquid(View v){
             if(dialog||!panels()||Build.VERSION.SDK_INT<33)return false;
-            if("bookstore".equals(kind))return host.on("glass_global_store_liquid")&&(search||"iyd".equals(idName(v)));
-            return "mine".equals(kind)&&host.on("glass_global_mine_liquid");
+            boolean liquidOn=host.intValue("glass_global_material")==1;
+            if("bookstore".equals(kind))return liquidOn&&(search||"iyd".equals(idName(v)));
+            return "mine".equals(kind)&&liquidOn;
         }
         Surface(View v,float blur,String kind,float radius,boolean search,boolean dialog){
             owner=new WeakReference<>(v);root=new WeakReference<>(v.getRootView());original=v.getBackground();this.blur=blur;this.kind=kind;this.radius=radius;this.search=search;this.dialog=dialog;
@@ -670,27 +708,31 @@ final class GlobalGlassSurfaces {
             if(original!=null){Rect before=new Rect(original.getBounds());try{original.setBounds(0,0,Math.round(w),Math.round(h));original.draw(c);}finally{original.setBounds(before);}}
             View v=owner.get();if(v!=null&&logged.add("drama-source:"+idName(v)))host.log("GlobalGlass drama source=background-drawable-only id="+idName(v)+" drawable="+(original==null?"theme-solid-fallback":original.getClass().getName())+" dark="+night+" blurDp="+blur+" videoSampling=false pixelCopy=false");
         }
+        private void rebuildNode(View v,int w,int h,RectF bounds,View recordOwner,float recordWidth,float recordHeight){
+            int blurLevel=host.intValue("glass_global_blur");
+            float blurFactor=blurLevel==0?0.55f:blurLevel==2?1.55f:1f;
+            float pixels=blur*dp(v)*SCALE*blurFactor;
+            Surface parentSurface=surfaces.get(recordOwner);
+            float opticalRadius=recordOwner==v?radius:parentSurface==null?radius(recordOwner,16f*dp(v)):parentSurface.radius;
+            liquidActive=wantsLiquid(v)&&liquid.apply(node,w,h,opticalRadius*SCALE,dp(v)*SCALE,1,35,night,false,false);
+            if(!liquidActive)node.setRenderEffect(RenderEffect.createBlurEffect(pixels,pixels,Shader.TileMode.CLAMP));
+            RecordingCanvas recording=node.beginRecording(w,h);View recordedSource=null;
+            try{if(dialog&&bitmap!=null)recording.drawBitmap(bitmap,null,new Rect(0,0,w,h),brush);
+                else {recording.scale(SCALE,SCALE);if("drama".equals(kind))recordDrama(recording,bounds.width(),bounds.height());else recordedSource=recordPureSource(recording,recordOwner,kind,recordWidth,recordHeight);}}
+            finally{node.endRecording();}dirty=false;logSource(recordedSource,kind);
+        }
         void paint(Canvas canvas,RectF bounds){
             if(Build.VERSION.SDK_INT<31){drawOriginal(canvas);return;}
             View v=owner.get();if(v==null||bounds.width()<=0||bounds.height()<=0)return;
             View anchor=sourceAnchor==null?null:sourceAnchor.get();View recordOwner=bottomMask&&anchor!=null?anchor:v;
             float recordWidth=recordOwner==v?bounds.width():recordOwner.getWidth(),recordHeight=recordOwner==v?bounds.height():recordOwner.getHeight();
             int w=Math.max(1,Math.round(recordWidth*SCALE)),h=Math.max(1,Math.round(recordHeight*SCALE));
-            if((node==null||w!=width||h!=height)&&ScrollWorkGate.busy(v)&&!(rankPanel&&node!=null&&node.hasDisplayList())){drawOriginal(canvas);return;}
-            if(node==null||((w!=width||h!=height)&&!ScrollWorkGate.busy(v))){releaseNode();width=w;height=h;node=new RenderNode("PulpPureGlass-"+kind);node.setPosition(0,0,w,h);node.setClipToBounds(true);dirty=true;}
+            if((node==null||w!=width||h!=height)&&ScrollWorkGate.busy(v)&&!search&&!(rankPanel&&node!=null&&node.hasDisplayList())){drawOriginal(canvas);return;}
+            if(node==null||((w!=width||h!=height)&&(search||!ScrollWorkGate.busy(v)))){releaseNode();width=w;height=h;node=new RenderNode("PulpPureGlass-"+kind);node.setPosition(0,0,w,h);node.setClipToBounds(true);dirty=true;}
             if(rankPanel&&node!=null&&!node.hasDisplayList())prepareRankNode(v);
             if(rankPanel&&!ScrollWorkGate.busy(v)){boolean dark=night(v.getContext());if(night!=dark){night=dark;dirty=true;}}
-            if(dirty&&!ScrollWorkGate.busy(v)){
-                float pixels=blur*dp(v)*SCALE;
-                Surface parentSurface=surfaces.get(recordOwner);
-                float opticalRadius=recordOwner==v?radius:parentSurface==null?radius(recordOwner,16f*dp(v)):parentSurface.radius;
-                liquidActive=wantsLiquid(v)&&liquid.apply(node,w,h,opticalRadius*SCALE,dp(v)*SCALE,1,35,night,false,false);
-                if(!liquidActive)node.setRenderEffect(RenderEffect.createBlurEffect(pixels,pixels,Shader.TileMode.CLAMP));
-                RecordingCanvas recording=node.beginRecording(w,h);View recordedSource=null;
-                try{if(dialog&&bitmap!=null)recording.drawBitmap(bitmap,null,new Rect(0,0,w,h),brush);
-                    else {recording.scale(SCALE,SCALE);if("drama".equals(kind))recordDrama(recording,bounds.width(),bounds.height());else recordedSource=recordPureSource(recording,recordOwner,kind,recordWidth,recordHeight);}}
-                finally{node.endRecording();}dirty=false;logSource(recordedSource,kind);
-            }
+            if(dirty&&!ScrollWorkGate.busy(v))rebuildNode(v,w,h,bounds,recordOwner,recordWidth,recordHeight);
+            else if(dirty&&search)rebuildNode(v,w,h,bounds,recordOwner,recordWidth,recordHeight);
             int save=canvas.save();canvas.translate(bounds.left,bounds.top);areaRect.set(0,0,bounds.width(),bounds.height());RectF area=areaRect;Path clip=shape(area,0);canvas.clipPath(clip);
             int scale=canvas.save();if(recordOwner!=v){recordOwner.getLocationOnScreen(posA);v.getLocationOnScreen(posB);canvas.translate(posA[0]-posB[0],posA[1]-posB[1]);}
             canvas.scale(1f/SCALE,1f/SCALE);canvas.drawRenderNode(node);canvas.restoreToCount(scale);
@@ -698,8 +740,11 @@ final class GlobalGlassSurfaces {
             float tintTop=0,tintBottom=area.height();
             if(bottomMask&&anchor!=null){anchor.getLocationOnScreen(posA);v.getLocationOnScreen(posB);tintTop=posA[1]-posB[1];tintBottom=tintTop+anchor.getHeight();}
             boolean dramaSearch="drama".equals(kind)&&blur==LIGHT;
-            int top=dramaSearch?0x301E2028:series?0x3E1A1E26:liquidActive?(night?0x202B2D36:0x18EDF0F3):night?0x992b2d36:0x66edf0f3;
-            int bottom=dramaSearch?0x42242832:series?0x521A1E26:liquidActive?(night?0x28181A21:0x10F4F5F7):night?0xb0181a21:0x33f4f5f7;
+            float mistScale=Math.max(0.18f,Math.min(2.2f,host.intValue("glass_global_mist")/55f));
+            int rawTop=dramaSearch?0x301E2028:series?0x3E1A1E26:liquidActive?(night?0x202B2D36:0x18EDF0F3):night?0x992b2d36:0x66edf0f3;
+            int rawBottom=dramaSearch?0x42242832:series?0x521A1E26:liquidActive?(night?0x28181A21:0x10F4F5F7):night?0xb0181a21:0x33f4f5f7;
+            int top=(Math.max(0,Math.min(255,Math.round(((rawTop>>>24)&255)*mistScale)))<<24)|(rawTop&0x00ffffff);
+            int bottom=(Math.max(0,Math.min(255,Math.round(((rawBottom>>>24)&255)*mistScale)))<<24)|(rawBottom&0x00ffffff);
             if(tintShader==null||gradTop!=tintTop||gradBottom!=tintBottom||gradTopColor!=top||gradBottomColor!=bottom){
                 tintShader=new LinearGradient(0,tintTop,0,tintBottom,top,bottom,Shader.TileMode.CLAMP);
                 gradTop=tintTop;gradBottom=tintBottom;gradTopColor=top;gradBottomColor=bottom;

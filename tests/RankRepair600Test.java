@@ -4,7 +4,7 @@ public final class RankRepair600Test {
  static void ok(boolean x,String m){if(!x)throw new AssertionError(m);}
  static String source(String n)throws Exception{return Files.readString(Path.of("src/io/github/mianxyz/fanqiecustomizer",n));}
  public static void main(String[] args)throws Exception{
-  ok(Rules.allSettingKeys().length==106,"106 keys");ok(!Rules.defaultOn("glass_rank_edge_feather")&&!Rules.isIntKey("glass_rank_edge_feather"),"feather opt-in boolean");
+  ok(Rules.allSettingKeys().length==135,"135 keys");ok(!Rules.defaultOn("glass_rank_edge_feather")&&!Rules.isIntKey("glass_rank_edge_feather"),"feather opt-in boolean");
   ok(BookmallBusinessConfig.manages("glass_rank_edge_feather"),"feather live config");
   String n=source("NativeCoverGlass.java"),e=source("RankEdgeGlass.kt"),c=source("RankImageClient.kt");
   ok(!n.contains("now-lastPreDraw")&&!n.contains("parent.addView(layer")&&!n.contains("layer.layout("),"no delayed or geometry restore");
@@ -17,7 +17,8 @@ public final class RankRepair600Test {
   ok(!RankEdgeGlass.neutralFade(new int[]{0xFF1C1C1C,0xFF1C1C1C}),"solid dark rejected");
   ok(!RankEdgeGlass.neutralFade(new int[]{0xFFFF6600,0x00FF6600}),"saturated fade rejected");
   ok(!RankEdgeGlass.neutralFade(null)&&!RankEdgeGlass.neutralFade(new int[]{0xFF1C1C1C}),"short fade rejected");
-  ok(n.contains("BitmapShader")&&n.contains("Math.max(area.width()/custom.getWidth()"),"cached crop shader");
+  String rg=source("RankGlassStyle.kt");
+  ok(rg.contains("BitmapShader")&&rg.contains("max(s.area.width() / custom.width"),"cached crop shader");
   ok(RankImageStore.sampleSize(20000,10000)>=8,"bounded decode");ok(RankImageStore.sampleSize(1440,800)==1,"normal decode");
   ok(RankImageStore.validRevision("default")&&!RankImageStore.validRevision("../image")&&!RankImageStore.validRevision("content://image"),"revision validation");
   ok(RankImageStore.validRevision("a".repeat(64))&&RankImageStore.fileName("a".repeat(64)).endsWith(".jpg"),"hash revision");

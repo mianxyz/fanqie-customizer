@@ -93,8 +93,16 @@ public final class SettingsCatalogTest {
             require(Integer.parseInt(slider.group(4)) == Rules.intDefault(key), "slider default " + key);
             for (int v = min; v <= max; v++) require(Rules.clampInt(key, v) == v, "slider value " + key);
         }
+        Matcher color = Pattern.compile("ColorSpec\\(\\s*\"(\\w+)\"").matcher(spec);
+        while (color.find()) {
+            String key = color.group(1);
+            require(sliders.add(key) && Rules.isIntKey(key) && HostThemeRules.isColorKey(key), "color " + key);
+            require(Rules.intDefault(key) == HostThemeRules.COLOR_UNSET, "color default " + key);
+            require(Rules.clampInt(key, Integer.MIN_VALUE) == HostThemeRules.COLOR_UNSET, "color min " + key);
+            require(Rules.clampInt(key, Integer.MAX_VALUE) == HostThemeRules.COLOR_MAX, "color max " + key);
+        }
         require(sliders.equals(Set.of(Rules.INT_KEYS)), "missing slider");
-        Set<String> hiddenLegacy = Set.of("glass_bottom_bar_docked");
+        Set<String> hiddenLegacy = Set.of("glass_bottom_bar_docked", "glass_global_store_liquid", "glass_global_mine_liquid");
         Set<String> all = new TreeSet<>(toggles);
         all.addAll(sliders);
         Set<String> synced = new TreeSet<>(all);
